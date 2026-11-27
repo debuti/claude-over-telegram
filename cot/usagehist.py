@@ -24,7 +24,7 @@ SESSION = "5-hour session"
 BURST = {"week": 2.0, SESSION: 15.0}
 BURST_STRIP = 112  # y of the asterisks
 # Categorical, away from the lines' red and blue; the conversations past them share OTHER.
-BURST_COLOURS = ["#7b3fbf", "#e08a00", "#138a72", "#d14d9b", "#8a6a20", "#4d6b00"]
+BURST_COLOURS = ["#6a3d9a", "#ff7f00", "#2ca02c", "#e7298a", "#00acc1", "#8c510a"]
 OTHER = "#9a9893"
 # The weekly reset when a reading doesn't carry its own: Friday 20:00 UTC.
 FALLBACK_RESET = datetime(2026, 1, 2, 20, tzinfo=timezone.utc).timestamp()
@@ -167,7 +167,11 @@ def _mark_bursts(ax, found: list[tuple[float, float, str]], x_of, rows: list[dic
     for _, rise, conv in found:
         total[conv] = total.get(conv, 0.0) + rise
     ranked = sorted(total, key=lambda c: (c == "", -total[c]))
-    named = [c for c in ranked if c][: len(BURST_COLOURS)]
+    top = [c for c in ranked if c][: len(BURST_COLOURS)]
+    first = {}
+    for t, _, conv in found:
+        first[conv] = min(t, first.get(conv, t))
+    named = sorted(top, key=first.__getitem__)  # in the order they happened, each colour next to a different one
     colour = {c: BURST_COLOURS[i] for i, c in enumerate(named)}
     readings = [(r["t"], r["l"][label]) for r in rows if label in r["l"]]
     for t, _, conv in found:
@@ -183,8 +187,11 @@ def _mark_bursts(ax, found: list[tuple[float, float, str]], x_of, rows: list[dic
         handles.append(ax.plot([], [], marker="*", markersize=10, color=OTHER, linestyle="none")[0])
         names.append(f"others  +{rest:.0f}%")
     old = ax.get_legend()
+    cols = min(len(names), 3)
+    rowwise = [i for c in range(cols) for i in range(c, len(names), cols)]  # matplotlib fills by column
+    handles, names = [handles[i] for i in rowwise], [names[i] for i in rowwise]
     ax.legend(handles, names, loc="upper center", bbox_to_anchor=(0.5, -0.1), frameon=False,
-              ncol=min(len(names), 3), fontsize=9, handletextpad=0.2, columnspacing=1.2)
+              ncol=cols, fontsize=9, handletextpad=0.2, columnspacing=1.2)
     if old:
         ax.add_artist(old)
 
