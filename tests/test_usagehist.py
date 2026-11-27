@@ -44,3 +44,11 @@ def test_week_starts_at_its_reset_or_on_friday_evening():
     from datetime import datetime, timezone
     at = datetime.fromtimestamp(start, timezone.utc)
     assert (at.weekday(), at.hour, at.minute) == (4, 20, 0) and 0 <= reset - start < usagehist.WEEK
+
+
+def test_bursts_go_to_the_conversation_that_spent_most():
+    label = "Week, all models"
+    rows = [{"t": 7200.0 + i * 600, "l": {label: v}, "r": {}} for i, v in enumerate([10, 11, 14, 15, 15, 15, 15])]
+    turns = [(7000.0, 9000.0, "a", 1.0), (7500.0, 8500.0, "b", 3.0), (20000.0, 21000.0, "c", 9.0)]
+    assert usagehist.bursts(rows, label, turns, 2.0) == [(9000.0, 5.0, "b")]
+    assert usagehist.bursts(rows, label, turns, 6.0) == []

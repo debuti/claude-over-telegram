@@ -1,6 +1,7 @@
 """The plan usage over time: every reading (at most one each few minutes) kept for good in
 state/usage_history.jsonl (~70 KB a day), for what may be done with it later;
-and charts of it as PNGs: the weeks one over the other from their reset, and the 5-hour session over the last days."""
+and charts of it as PNGs: the weeks one over the other from their reset, and the 5-hour session over the last days,
+with a coloured asterisk over each burst of use saying which conversation spent most in it (from usage.jsonl)."""
 
 import io
 import json
@@ -18,6 +19,13 @@ SESSION_COLOUR = "#2a78d6"
 # One hue, from the current week (intense) to the oldest ones (towards the surface): sequential, not categorical.
 WEEK_REDS = ["#c8102e", "#e0525f", "#eb8a91", "#f2b6b9", "#f6d4d5"]
 SESSION = "5-hour session"
+# The bursts: hours in which a limit rose at least this much, run together, each marked with an asterisk
+# in a strip above 100% (nothing else is drawn there) coloured by the conversation that spent most in it.
+BURST = {"week": 2.0, SESSION: 15.0}
+BURST_STRIP = 112  # y of the asterisks
+# Categorical, away from the lines' red and blue; the conversations past them share OTHER.
+BURST_COLOURS = ["#7b3fbf", "#e08a00", "#138a72", "#d14d9b", "#8a6a20", "#4d6b00"]
+OTHER = "#9a9893"
 # The weekly reset when a reading doesn't carry its own: Friday 20:00 UTC.
 FALLBACK_RESET = datetime(2026, 1, 2, 20, tzinfo=timezone.utc).timestamp()
 
@@ -99,6 +107,83 @@ def _broken(points):
     return xs, ys
 
 
+def _turns(path: Path, since: float) -> list[tuple[float, float, str, float]]:
+    """(start, end, conversation, cost) of the turns in usage.jsonl ending since then."""
+    out = []
+    try:
+        lines = path.read_text().splitlines()
+    except OSError:
+        return out
+    for line in lines:
+        try:
+            e = json.loads(line)
+            end = datetime.fromisoformat(e["at"]).timestamp()  # local time, as usagelog writes it
+            if end >= since and e.get("cost"):
+                start = end - max(float(e.get("seconds") or 0), 1.0)
+                out.append((start, end, str(e["conversation"]), float(e["cost"])))
+        except (ValueError, KeyError, TypeError):
+            continue
+    return out
+
+
+def bursts(rows: list[dict], label: str, turns: list, threshold: float) -> list[tuple[float, float, str]]:
+    """(time, rise, conversation) of each burst of that limit: hours in which it rose at least threshold,
+    run together; the conversation is the one whose turns cost most in it (each turn's cost spread
+    over its duration), or "" if none ran."""
+    rise: dict[int, float] = {}
+    prev = None
+    for row in rows:
+        if label not in row["l"]:
+            continue
+        if prev and row["t"] - prev[0] <= GAP and row["l"][label] > prev[1]:  # a reset only falls
+            rise[int(row["t"] // 3600)] = rise.get(int(row["t"] // 3600), 0.0) + row["l"][label] - prev[1]
+        prev = (row["t"], row["l"][label])
+    runs: list[list[int]] = []
+    for hour in sorted(h for h, r in rise.items() if r >= threshold):
+        if runs and hour - runs[-1][-1] <= 1:
+            runs[-1].append(hour)
+        else:
+            runs.append([hour])
+    out = []
+    for run in runs:
+        lo, hi = run[0] * 3600, (run[-1] + 1) * 3600
+        spent: dict[str, float] = {}
+        for start, end, conv, cost in turns:
+            overlap = min(end, hi) - max(start, lo)
+            if overlap > 0:
+                spent[conv] = spent.get(conv, 0.0) + cost * overlap / (end - start)
+        peak = max(run, key=lambda h: rise[h])
+        out.append(((peak + 0.5) * 3600, sum(rise[h] for h in run), max(spent, key=spent.get) if spent else ""))
+    return out
+
+
+def _mark_bursts(ax, found: list[tuple[float, float, str]], x_of) -> None:
+    """The asterisks in the strip above 100%, and under the chart a legend of whose they are, with the
+    points of the limit each one's bursts add up to."""
+    if not found:
+        return
+    total: dict[str, float] = {}
+    for _, rise, conv in found:
+        total[conv] = total.get(conv, 0.0) + rise
+    ranked = sorted(total, key=lambda c: (c == "", -total[c]))
+    named = [c for c in ranked if c][: len(BURST_COLOURS)]
+    colour = {c: BURST_COLOURS[i] for i, c in enumerate(named)}
+    for t, _, conv in found:
+        ax.plot([x_of(t)], [BURST_STRIP], marker="*", markersize=11, color=colour.get(conv, OTHER),
+                markeredgecolor=SURFACE, markeredgewidth=0.6, linestyle="none", zorder=30, clip_on=False)
+    rest = sum(total[c] for c in ranked if c not in colour)
+    handles = [ax.plot([], [], marker="*", markersize=10, color=colour[c], linestyle="none")[0] for c in named]
+    names = [f"{c}  +{total[c]:.0f}%" for c in named]
+    if rest:
+        handles.append(ax.plot([], [], marker="*", markersize=10, color=OTHER, linestyle="none")[0])
+        names.append(f"others  +{rest:.0f}%")
+    old = ax.get_legend()
+    ax.legend(handles, names, loc="upper center", bbox_to_anchor=(0.5, -0.1), frameon=False,
+              ncol=min(len(names), 3), fontsize=9, handletextpad=0.2, columnspacing=1.2)
+    if old:
+        ax.add_artist(old)
+
+
 def _plt():
     import matplotlib
 
@@ -112,7 +197,7 @@ def _plt():
 
 def _style(ax, title: str) -> None:
     ax.set_facecolor(SURFACE)
-    ax.set_ylim(0, 105)
+    ax.set_ylim(0, 120)
     ax.set_yticks([0, 25, 50, 75, 100])
     ax.yaxis.set_major_formatter(lambda v, _: f"{v:.0f}%")
     ax.grid(axis="y", color=GRID, linewidth=0.8)
@@ -133,11 +218,12 @@ def _png(fig, plt) -> bytes:
     return buf.getvalue()
 
 
-def weekly_chart(path: Path, now: float | None = None) -> bytes | None:
+def weekly_chart(path: Path, now: float | None = None, turns: Path | None = None) -> bytes | None:
     """PNG with one panel per weekly limit: x the week from its reset, one line per week, the current one
-    intense red and the older ones fading. None without readings."""
+    intense red and the older ones fading, and this week's bursts. None without readings."""
     now = time.time() if now is None else now
     rows = load(path, now - CHART_DAYS * 86400)
+    spent = _turns(turns or path.with_name("usage.jsonl"), now - 8 * 86400)
     labels = sorted({x for row in rows for x in row["l"] if x != SESSION},
                     key=lambda x: (x != "Week, all models", x))
     if not rows or not labels:
@@ -170,11 +256,13 @@ def weekly_chart(path: Path, now: float | None = None) -> bytes | None:
         handles, names = ax.get_legend_handles_labels()
         ax.legend(handles[::-1], names[::-1], loc="lower right", bbox_to_anchor=(1, 1), frameon=False,
                   ncol=min(len(names), 3), fontsize=9, borderaxespad=0.2)
+        this_week = [r for r in rows if label in r["l"] and week_start(r, label) == starts[0]]
+        _mark_bursts(ax, bursts(this_week, label, spent, BURST["week"]), lambda t, s=starts[0]: (t - s) / 86400)
     return _png(fig, plt)
 
 
-def session_chart(path: Path, days: int = 7, now: float | None = None) -> bytes | None:
-    """PNG of the 5-hour session over the last days; None with fewer than two readings."""
+def session_chart(path: Path, days: int = 7, now: float | None = None, turns: Path | None = None) -> bytes | None:
+    """PNG of the 5-hour session over the last days, with its bursts; None with fewer than two readings."""
     now = time.time() if now is None else now
     rows = [row for row in load(path, now - days * 86400) if SESSION in row["l"]]
     if len(rows) < 2:
@@ -198,4 +286,7 @@ def session_chart(path: Path, days: int = 7, now: float | None = None) -> bytes 
     else:
         ax.xaxis.set_major_locator(mdates.DayLocator(interval=max(1, round(span / 8))))
         ax.xaxis.set_major_formatter(mdates.DateFormatter("%a %d"))
+    spent = _turns(turns or path.with_name("usage.jsonl"), now - (days + 1) * 86400)
+    _mark_bursts(ax, bursts(rows, SESSION, spent, BURST[SESSION]),
+                 lambda t: datetime.fromtimestamp(t, timezone.utc))
     return _png(fig, plt)
