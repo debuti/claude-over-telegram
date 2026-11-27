@@ -157,9 +157,10 @@ def bursts(rows: list[dict], label: str, turns: list, threshold: float) -> list[
     return out
 
 
-def _mark_bursts(ax, found: list[tuple[float, float, str]], x_of) -> None:
-    """The asterisks in the strip above 100%, and under the chart a legend of whose they are, with the
-    points of the limit each one's bursts add up to."""
+def _mark_bursts(ax, found: list[tuple[float, float, str]], x_of, rows: list[dict], label: str) -> None:
+    """The asterisks in the strip above 100%, each tied by a thin line, under everything else, to the
+    reading it marks; and under the chart a legend of whose they are, with the points of the limit each
+    one's bursts add up to."""
     if not found:
         return
     total: dict[str, float] = {}
@@ -168,7 +169,11 @@ def _mark_bursts(ax, found: list[tuple[float, float, str]], x_of) -> None:
     ranked = sorted(total, key=lambda c: (c == "", -total[c]))
     named = [c for c in ranked if c][: len(BURST_COLOURS)]
     colour = {c: BURST_COLOURS[i] for i, c in enumerate(named)}
+    readings = [(r["t"], r["l"][label]) for r in rows if label in r["l"]]
     for t, _, conv in found:
+        level = next((v for rt, v in reversed(readings) if rt <= t), readings[0][1] if readings else 0)
+        ax.plot([x_of(t)] * 2, [level, BURST_STRIP], color=colour.get(conv, OTHER), linewidth=0.7,
+                alpha=0.6, zorder=-1, clip_on=False)
         ax.plot([x_of(t)], [BURST_STRIP], marker="*", markersize=11, color=colour.get(conv, OTHER),
                 markeredgecolor=SURFACE, markeredgewidth=0.6, linestyle="none", zorder=30, clip_on=False)
     rest = sum(total[c] for c in ranked if c not in colour)
@@ -257,7 +262,8 @@ def weekly_chart(path: Path, now: float | None = None, turns: Path | None = None
         ax.legend(handles[::-1], names[::-1], loc="lower right", bbox_to_anchor=(1, 1), frameon=False,
                   ncol=min(len(names), 3), fontsize=9, borderaxespad=0.2)
         this_week = [r for r in rows if label in r["l"] and week_start(r, label) == starts[0]]
-        _mark_bursts(ax, bursts(this_week, label, spent, BURST["week"]), lambda t, s=starts[0]: (t - s) / 86400)
+        _mark_bursts(ax, bursts(this_week, label, spent, BURST["week"]),
+                     lambda t, s=starts[0]: (t - s) / 86400, this_week, label)
     return _png(fig, plt)
 
 
@@ -288,5 +294,5 @@ def session_chart(path: Path, days: int = 7, now: float | None = None, turns: Pa
         ax.xaxis.set_major_formatter(mdates.DateFormatter("%a %d"))
     spent = _turns(turns or path.with_name("usage.jsonl"), now - (days + 1) * 86400)
     _mark_bursts(ax, bursts(rows, SESSION, spent, BURST[SESSION]),
-                 lambda t: datetime.fromtimestamp(t, timezone.utc))
+                 lambda t: datetime.fromtimestamp(t, timezone.utc), rows, SESSION)
     return _png(fig, plt)
