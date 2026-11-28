@@ -322,7 +322,7 @@ the same way, with their own button.
 
 Instead of checking on a long test run or build over and over (each check
 re-sends the whole conversation), Claude can ask to be woken up later with a
-`set_alarm` tool: how many minutes from now (up to 24 h) and what to do then.
+`set_alarm` tool: how many minutes from now (up to a month) and what to do then.
 You get a button with both, in every permission mode; nothing is set without it.
 Approved, the message shows when it rings and gets a 🔕 Cancel button, and the
 bot ends that conversation's Claude process so nothing of it keeps polling: the
@@ -344,7 +344,7 @@ shows `⏰ Alarm` and Claude gets a message with its reason, past the wake warni
 restarts; a topic moved to another folder since isn't woken. At most 3 per
 conversation, asked for or set.
 
-An alarm can also recur: after its first ring, again every so often (15 min to 7 days,
+An alarm can also recur: after its first ring, again every so often (15 min to a month,
 e.g. a daily check), until cancelled or for a number of times you see on the request.
 Each ring shows how many so far, when the next one is and a 🔕 Cancel button; rings
 missed while the bot was down don't all come at once. Between rings the conversation

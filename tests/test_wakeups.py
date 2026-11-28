@@ -94,7 +94,7 @@ def test_asking_only_shows_the_buttons(bot):
     assert not bot.submitted
 
 
-@pytest.mark.parametrize("minutes,reason", [(0, "x"), (24 * 60 + 1, "x"), (5, "  "), (5, "<" * 1000)])
+@pytest.mark.parametrize("minutes,reason", [(0, "x"), (31 * 24 * 60 + 1, "x"), (5, "  "), (5, "<" * 1000)])
 def test_bad_requests_dont_reach_the_user(bot, minutes, reason):
     with pytest.raises(ValueError):
         ask(bot, minutes, reason)
@@ -348,7 +348,7 @@ def test_a_recurring_alarm_skips_the_rings_it_missed_and_doesnt_hold_messages(bo
     assert len(bot.submitted) == 1 and start + 5 * 3600 < wake["at"] <= start + 6 * 3600
 
 
-@pytest.mark.parametrize("every,times", [(5, None), (60, 1), (None, 3), (8 * 24 * 60, None)])
+@pytest.mark.parametrize("every,times", [(5, None), (60, 1), (None, 3), (32 * 24 * 60, None)])
 def test_bad_recurrences_are_refused(bot, every, times):
     with pytest.raises(ValueError):
         asyncio.run(bot._ask_wakeup(ME, 30, "x", every, times))
@@ -386,7 +386,7 @@ def test_parse_alarm():
     assert _parse_alarm(["1h30m", "every", "2h", "a", "b"], now) == (now + 90 * 60, 120, "a b")
     assert _parse_alarm(["09:00", "daily", "x"], now) == (now + 23 * 3600, 1440, "x")
     assert _parse_alarm(["11:30", "x"], now)[0] == now + 90 * 60
-    for bad in (["x"], ["90"], ["25:00", "x"], ["8d", "x"], ["1h", "every", "5m", "x"], []):
+    for bad in (["x"], ["90"], ["25:00", "x"], ["32d", "x"], ["1h", "every", "5m", "x"], []):
         with pytest.raises(ValueError):
             _parse_alarm(bad, now)
 
