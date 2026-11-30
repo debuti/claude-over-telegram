@@ -1,3 +1,4 @@
+import copy
 import importlib.util
 from pathlib import Path
 
@@ -12,7 +13,7 @@ LIMITS = {"deploy": {"resources": {"limits": {"cpus": 0.5, "memory": "268435456"
 
 
 def cfg(**svc):
-    return {"name": "x", "services": {"web": {"image": "a", **LIMITS, **svc}}}
+    return {"name": "x", "services": {"web": {"image": "a", **copy.deepcopy(LIMITS), **svc}}}
 
 
 def ok(c):
@@ -65,3 +66,15 @@ def test_harden_adds_no_new_privileges_and_pids():
     web = c["services"]["web"]
     assert "no-new-privileges:true" in web["security_opt"]
     assert web["deploy"]["resources"]["limits"]["pids"] == 2048
+
+
+def test_profiled_services_not_counted_nor_deployed():
+    c = cfg()
+    c["services"]["batch"] = {"image": "a", "profiles": ["batch"],
+                              "deploy": {"resources": {"limits": {"cpus": 2, "memory": "2g"}}}}
+    ok(c)
+    c["services"]["batch"]["privileged"] = True
+    refused(c, "privileged")
+    del c["services"]["batch"]["privileged"]
+    appd.harden(c)
+    assert list(c["services"]) == ["web"]

@@ -436,7 +436,8 @@ resolves it must pass a check, or nothing runs:
 - no host path (bind mount, env file, secret, build context) outside the project's
   folder; symlinks are followed, and the mounts are checked again once up;
 - every service sets CPU and memory limits (`deploy.resources.limits`), adding up to
-  at most `APPD_MAX_CPUS` (2) and `APPD_MAX_MEMORY` (2g) per project.
+  at most `APPD_MAX_CPUS` (2) and `APPD_MAX_MEMORY` (2g) per project. Services under a
+  `profiles:` are checked but neither counted nor deployed.
 
 What runs is that checked copy, with `no-new-privileges` and a pids limit added. The
 network is free (the host's, as for the agents). Agent containers also get

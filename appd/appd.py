@@ -154,6 +154,8 @@ def check(cfg: dict, project: Path, max_cpus: float, max_memory: int) -> list[st
         if not cpus or not memory:
             raise Refused(f"{where}: set its CPU and memory limits "
                           "(deploy.resources.limits.cpus and .memory)")
+        if svc.get("profiles"):
+            continue  # never deployed (see harden): checked, but not counted
         replicas = (svc.get("deploy") or {}).get("replicas") or svc.get("scale") or 1
         cpus_total += float(cpus) * replicas
         memory_total += parse_size(memory) * replicas
@@ -166,7 +168,10 @@ def check(cfg: dict, project: Path, max_cpus: float, max_memory: int) -> list[st
 
 
 def harden(cfg: dict) -> None:
-    """What every app container gets, whatever its file says."""
+    """What every app container gets, whatever its file says. Services under a profile are
+    left out: `app` never starts them (a COMPOSE_PROFILES in the project's .env would)."""
+    for name in [n for n, svc in cfg["services"].items() if svc.get("profiles")]:
+        del cfg["services"][name]
     for svc in cfg["services"].values():
         opts = svc.setdefault("security_opt", [])
         if not any(o.startswith("no-new-privileges") for o in opts):
