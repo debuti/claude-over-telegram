@@ -8,4 +8,5 @@ claude-over-telegram: a Telegram bot to talk to Claude Code from the phone. Each
 - cot/jail.py: keeps Claude's writes inside the workdir
 - cot/container.py, server.py: the per-project containers (a project's .tg-service command kept running in its own) and the machine's load
 - cot/history.py, store.py, titles.py: past conversations, saved state, topic names
+- appd/: a host daemon, apart from the bot, through which each agent deploys its project's app (its compose file, checked first) as containers next to its own, with the `app` command
 - claude-for-inner-agents.md: what every agent is told about the bot

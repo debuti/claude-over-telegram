@@ -1,0 +1,35 @@
+#!/usr/bin/env python3
+"""app: deploy and look after this project's app (its compose file) through appd.
+
+    app check          check the compose file, without deploying
+    app deploy         build and (re)start the app from the compose file
+    app status         its containers
+    app logs [N]       the last N lines of its logs (default 100)
+    app restart        restart its containers
+    app stop           stop and remove its containers (named volumes stay)
+"""
+import json
+import socket
+import sys
+
+SOCK = "/run/appd/app.sock"
+MARK = "\x00appd-exit "
+
+if len(sys.argv) < 2 or sys.argv[1] in ("-h", "--help", "help"):
+    sys.exit(__doc__)
+s = socket.socket(socket.AF_UNIX)
+try:
+    s.connect(SOCK)
+except OSError as e:
+    sys.exit(f"app: appd isn't reachable ({e}); ask the user to start it (appd/install.sh)")
+f = s.makefile("rw", encoding="utf-8", errors="replace", newline="\n")
+f.write(json.dumps({"action": sys.argv[1], "args": sys.argv[2:]}) + "\n")
+f.flush()
+code = 1
+for line in f:
+    if line.startswith(MARK):
+        code = int(line[len(MARK):])
+        break
+    sys.stdout.write(line)
+sys.stdout.flush()
+sys.exit(code)

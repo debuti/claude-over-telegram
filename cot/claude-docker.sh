@@ -22,6 +22,11 @@ mounts="${COT_MOUNTS:-}"
 # outlives the container.
 home="${COT_HOME:-}"
 
+# appd's folder for this project (see appd/appd.py), mounted only if appd serves this very
+# path: the agent then deploys its app with the `app` command.
+appd="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/appd/$(basename "$PWD")"
+[[ -f "$appd/project" && "$(cat "$appd/project")" == "$PWD" ]] || appd=""
+
 # The bot (a service start) and Claude may set up the same container at once: one at a time.
 exec 9>"${TMPDIR:-/tmp}/$COT_NAME.lock"
 flock 9
@@ -31,6 +36,8 @@ flock 9
 spec="$COT_IMAGE $PWD $(stat -c %Y "$COT_CLAUDE")"
 [[ -z "$home" ]] || spec+=" home:$home"
 [[ -z "$mounts" ]] || spec+=" mounts:$(printf %s "$mounts" | md5sum | cut -c1-8)"
+[[ -z "$appd" ]] || spec+=" appd"
+spec+=" nnp"
 current="$(docker container inspect -f '{{.State.Running}} {{index .Config.Labels "cot.spec"}}' "$COT_NAME" 2>/dev/null || true)"
 # Starting anew removes the container with everything running in it (a detached build, a
 # dev server) and its /tmp. While anything but its keepers (see container.py) runs, keep
@@ -51,10 +58,12 @@ if [[ "$current" != "true $spec" ]]; then
         --network host
         --cpus "$COT_CPUS" --memory "$COT_MEMORY" --memory-swap "$swap"
         --pids-limit 4096 --shm-size 1g
+        --security-opt no-new-privileges
         -e HOME="$HOME"
         -v "$PWD:$PWD"
         -v "$COT_CLAUDE:/usr/local/bin/claude:ro"
         -v "$(dirname "$0")/nice-shell.sh:/usr/local/bin/cot-shell:ro")
+    [[ -z "$appd" ]] || args+=(-v "$appd:/run/appd" -v "$(dirname "$0")/../appd/app:/usr/local/bin/app:ro")
     if [[ -n "$home" ]]; then
         mkdir -p "$home"
         args+=(-v "$home:$HOME")

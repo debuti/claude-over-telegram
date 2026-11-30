@@ -414,6 +414,34 @@ spending tokens. So the command must do nothing when the service already runs
 (check a pid file, say) and start it detached. The container stays while the
 service runs; after a reboot the bot (as a systemd service) brings it back.
 
+## Apps next to their agents (appd)
+
+`.tg-service` ties an app to the bot and to its agent's container. Instead, an app can
+be a compose file in its project's folder (`compose.yaml` or `docker-compose.yml`),
+deployed as its own containers next to the agent's, not inside it (no Docker in
+Docker): once up, they are plain Docker containers, brought back by their restart
+policy (`restart: unless-stopped`) after a crash or a reboot, whether the bot runs or
+not; and the same file runs anywhere with `docker compose up -d --build`.
+
+Agents have no Docker, so deploying goes through `appd`, a small daemon on the host,
+apart from the bot (`appd/install.sh <the projects' folder>`, a systemd user service).
+It gives every project folder a socket, which the bot mounts only in that project's
+container, with an `app` command: `app check`, `app deploy` (build and start),
+`app status`, `app logs [N]`, `app restart`, `app stop`. Nothing else can be asked,
+and only about the project's own compose file. Before deploying, the file as Compose
+resolves it must pass a check, or nothing runs:
+
+- no `privileged`, `cap_add`, devices, host namespaces (`pid`, `ipc`, `userns_mode`…),
+  `container_name`, external volumes or networks, volume `driver_opts`, build `ssh`;
+- no host path (bind mount, env file, secret, build context) outside the project's
+  folder; symlinks are followed, and the mounts are checked again once up;
+- every service sets CPU and memory limits (`deploy.resources.limits`), adding up to
+  at most `APPD_MAX_CPUS` (2) and `APPD_MAX_MEMORY` (2g) per project.
+
+What runs is that checked copy, with `no-new-privileges` and a pids limit added. The
+network is free (the host's, as for the agents). Agent containers also get
+`no-new-privileges`, so a setuid file an app leaves in the folder gives them nothing.
+
 ## Confinement
 
 Besides what follows, the system prompt tells Claude to stick to the project in its

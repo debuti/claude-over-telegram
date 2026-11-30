@@ -1,0 +1,67 @@
+import importlib.util
+from pathlib import Path
+
+import pytest
+
+spec = importlib.util.spec_from_file_location("appd", Path(__file__).parent.parent / "appd" / "appd.py")
+appd = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(appd)
+
+P = Path("/srv/proj")
+LIMITS = {"deploy": {"resources": {"limits": {"cpus": 0.5, "memory": "268435456"}}}}
+
+
+def cfg(**svc):
+    return {"name": "x", "services": {"web": {"image": "a", **LIMITS, **svc}}}
+
+
+def ok(c):
+    return appd.check(c, P, 2, 2 * 2**30)
+
+
+def refused(c, text):
+    with pytest.raises(appd.Refused, match=text):
+        ok(c)
+
+
+def test_plain_app_passes():
+    ok(cfg(volumes=[{"type": "bind", "source": "/srv/proj/data", "target": "/d"}],
+           network_mode="host", env_file=[{"path": "/srv/proj/.env"}], build={"context": "/srv/proj"}))
+
+
+@pytest.mark.parametrize("key", ["privileged", "cap_add", "devices", "pid", "userns_mode", "container_name"])
+def test_dangerous_keys_refused(key):
+    refused(cfg(**{key: True}), repr(key))
+
+
+def test_host_paths_refused():
+    refused(cfg(volumes=[{"type": "bind", "source": "/var/run/docker.sock", "target": "/s"}]), "outside")
+    refused(cfg(volumes=[{"type": "bind", "source": "/srv/proj/../other", "target": "/s"}]), "outside")
+    refused(cfg(env_file=[{"path": "/srv/other/.env"}]), "outside")
+    refused(cfg(build={"context": "/srv/proj", "dockerfile": "../../etc/x"}), "outside")
+    refused(cfg(build={"context": "/srv/proj", "ssh": ["default"]}), "ssh")
+    refused({**cfg(), "secrets": {"s": {"file": "/home/u/.ssh/id_rsa"}}}, "outside")
+
+
+def test_volumes_and_networks():
+    refused({**cfg(), "volumes": {"v": {"external": True}}}, "external")
+    refused({**cfg(), "volumes": {"v": {"driver_opts": {"o": "bind", "device": "/"}}}}, "driver_opts")
+    refused(cfg(network_mode="container:other"), "network_mode")
+    refused(cfg(security_opt=["seccomp=unconfined"]), "security_opt")
+
+
+def test_limits_required_and_capped():
+    c = cfg()
+    del c["services"]["web"]["deploy"]
+    refused(c, "limits")
+    c = cfg()
+    c["services"]["web"]["deploy"]["replicas"] = 5
+    refused(c, "CPUs")
+
+
+def test_harden_adds_no_new_privileges_and_pids():
+    c = cfg()
+    appd.harden(c)
+    web = c["services"]["web"]
+    assert "no-new-privileges:true" in web["security_opt"]
+    assert web["deploy"]["resources"]["limits"]["pids"] == 2048
