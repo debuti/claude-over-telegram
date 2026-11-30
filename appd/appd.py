@@ -16,6 +16,9 @@ copy, not the file the agent may change meanwhile.
 
 Usage: appd.py ROOT    (RUN: $XDG_RUNTIME_DIR/appd; state: ~/.local/state/appd)
 Settings (environment): APPD_MAX_CPUS (default 2), APPD_MAX_MEMORY (default 2g).
+
+Host paths an app may also bind-mount (a media library, say) are the user's call, in
+~/.config/appd/mounts, out of the agents' reach: one "PROJECT PATH" per line (# comments).
 """
 
 from __future__ import annotations
@@ -74,7 +77,22 @@ def inside(path: str, project: Path) -> bool:
     return real == str(project) or real.startswith(str(project) + os.sep)
 
 
-def check(cfg: dict, project: Path, max_cpus: float, max_memory: int) -> list[str]:
+def extra_mounts(name: str, file: Path) -> list[Path]:
+    """The host paths the user lets project `name` bind-mount besides its folder."""
+    paths = []
+    try:
+        lines = file.read_text().splitlines()
+    except OSError:
+        return paths
+    for line in lines:
+        parts = line.split("#", 1)[0].split(None, 1)
+        if len(parts) == 2 and parts[0] == name:
+            paths.append(Path(os.path.realpath(parts[1].strip())))
+    return paths
+
+
+def check(cfg: dict, project: Path, max_cpus: float, max_memory: int,
+          extra: list[Path] = ()) -> list[str]:
     """Refuse what an app may not do; returns notes. `cfg` is Compose's resolved model
     (config --format json --no-env-resolution), paths already absolute."""
     def need_inside(path, what):
@@ -126,7 +144,8 @@ def check(cfg: dict, project: Path, max_cpus: float, max_memory: int) -> list[st
         for vol in svc.get("volumes") or []:
             kind = vol.get("type")
             if kind == "bind":
-                need_inside(vol.get("source"), f"{where}: bind mount")
+                if not any(inside(str(vol.get("source")), p) for p in extra):
+                    need_inside(vol.get("source"), f"{where}: bind mount")
                 if (vol.get("bind") or {}).get("propagation"):
                     raise Refused(f"{where}: bind propagation isn't allowed")
             elif kind == "volume":
@@ -190,6 +209,9 @@ class Project:
         self.dir = daemon.run / name
         self.server: socketserver.ThreadingUnixStreamServer | None = None
 
+    def extra(self) -> list[Path]:
+        return extra_mounts(self.name, self.daemon.mounts_file)
+
     def compose_file(self) -> Path | None:
         return next((self.path / f for f in COMPOSE_FILES if (self.path / f).is_file()), None)
 
@@ -244,7 +266,7 @@ class Project:
                               capture_output=True, text=True).stdout
         for line in info.splitlines():
             kind, _, source = line.partition(" ")
-            if kind == "bind" and not inside(source, self.path):
+            if kind == "bind" and not any(inside(source, p) for p in [self.path, *self.extra()]):
                 return source
         return None
 
@@ -273,7 +295,7 @@ class Project:
     def deploy(self, out, only_check: bool) -> int:
         try:
             cfg = self.resolved(out)
-            notes = check(cfg, self.path.resolve(), self.daemon.max_cpus, self.daemon.max_memory)
+            notes = check(cfg, self.path.resolve(), self.daemon.max_cpus, self.daemon.max_memory, self.extra())
         except Refused as e:
             out(f"refused: {e}\n")
             return 1
@@ -348,6 +370,8 @@ class Appd:
         self.root, self.run, self.state = root, run, state
         self.max_cpus, self.max_memory = max_cpus, max_memory
         self.projects: dict[str, Project] = {}
+        config = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config")
+        self.mounts_file = config / "appd" / "mounts"
 
     def scan(self) -> None:
         names = {p.name for p in self.root.iterdir()

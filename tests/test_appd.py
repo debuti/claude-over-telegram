@@ -78,3 +78,14 @@ def test_profiled_services_not_counted_nor_deployed():
     del c["services"]["batch"]["privileged"]
     appd.harden(c)
     assert list(c["services"]) == ["web"]
+
+
+def test_extra_mounts_from_the_users_list(tmp_path):
+    f = tmp_path / "mounts"
+    f.write_text("# media\nother /srv/x\nproj /srv/media  # library\n")
+    extra = appd.extra_mounts("proj", f)
+    assert extra == [Path("/srv/media")]
+    c = cfg(volumes=[{"type": "bind", "source": "/srv/media/tv", "target": "/m"}])
+    appd.check(c, P, 2, 2 * 2**30, extra)
+    refused(c, "outside")
+    assert appd.extra_mounts("proj", tmp_path / "missing") == []
