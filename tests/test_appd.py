@@ -47,6 +47,9 @@ def test_host_paths_refused():
 def test_volumes_and_networks():
     refused({**cfg(), "volumes": {"v": {"external": True}}}, "external")
     refused({**cfg(), "volumes": {"v": {"driver_opts": {"o": "bind", "device": "/"}}}}, "driver_opts")
+    refused({**cfg(), "volumes": {"v": {"name": "app-other_data"}}}, "name of its own")
+    refused({**cfg(), "networks": {"n": {"name": "bridge"}}}, "name of its own")
+    ok({**cfg(), "volumes": {"v": {"name": "x_v"}}, "networks": {"default": {"name": "x_default"}}})
     refused(cfg(network_mode="container:other"), "network_mode")
     refused(cfg(security_opt=["seccomp=unconfined"]), "security_opt")
 

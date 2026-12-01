@@ -99,6 +99,11 @@ def check(cfg: dict, project: Path, max_cpus: float, max_memory: int,
         if not isinstance(path, str) or not inside(path, project):
             raise Refused(f"{what} {path!r} is outside the project's folder")
 
+    def own_name(item, key, kind):
+        # A `name:` of its own would reach another app's (or any) volume or network on the host.
+        if item.get("name") not in (None, f"{cfg.get('name')}_{key}"):
+            raise Refused(f"{kind} {key!r}: a name of its own ({item['name']!r}) isn't allowed")
+
     for key in cfg:
         if key not in TOP_KEYS and not key.startswith("x-"):
             raise Refused(f"top-level {key!r} isn't allowed")
@@ -108,12 +113,14 @@ def check(cfg: dict, project: Path, max_cpus: float, max_memory: int,
             raise Refused(f"network {name!r}: external networks aren't allowed")
         if net.get("driver") not in (None, "bridge") or net.get("driver_opts"):
             raise Refused(f"network {name!r}: only plain bridge networks")
+        own_name(net, name, "network")
     for name, vol in (cfg.get("volumes") or {}).items():
         vol = vol or {}
         if vol.get("external"):
             raise Refused(f"volume {name!r}: external volumes aren't allowed")
         if vol.get("driver") not in (None, "local") or vol.get("driver_opts"):
             raise Refused(f"volume {name!r}: only plain local volumes (no driver_opts)")
+        own_name(vol, name, "volume")
     for kind in ("secrets", "configs"):
         for name, item in (cfg.get(kind) or {}).items():
             item = item or {}
