@@ -92,3 +92,20 @@ def test_extra_mounts_from_the_users_list(tmp_path):
     appd.check(c, P, 2, 2 * 2**30, extra)
     refused(c, "outside")
     assert appd.extra_mounts("proj", tmp_path / "missing") == []
+
+
+def test_project_limits_from_the_users_list(tmp_path):
+    f = tmp_path / "limits"
+    assert appd.project_limits("p", f, 2, 2 * 2**30) == (2, 2 * 2**30)
+    f.write_text("# a comment\nother 4 8g\np 2 3g  # more\n")
+    assert appd.project_limits("p", f, 2, 2 * 2**30) == (2.0, 3 * 2**30)
+    assert appd.project_limits("q", f, 1, 5) == (1, 5)
+
+
+def test_exec_needs_a_service_and_a_command(tmp_path):
+    d = appd.Appd(tmp_path, tmp_path / "run", tmp_path / "state", 2, 2**31)
+    p = appd.Project(d, "p", tmp_path)
+    lines = []
+    assert p.run("exec", ["-p", "id"], lines.append) == 2
+    assert p.run("exec", ["web"], lines.append) == 2
+    assert p.run("exec", ["web", "id"], lines.append) == 1 and "isn't deployed" in lines[-1]

@@ -19,6 +19,8 @@ Settings (environment): APPD_MAX_CPUS (default 2), APPD_MAX_MEMORY (default 2g).
 
 Host paths an app may also bind-mount (a media library, say) are the user's call, in
 ~/.config/appd/mounts, out of the agents' reach: one "PROJECT PATH" per line (# comments).
+A bigger share for a project, also the user's call, in ~/.config/appd/limits: one
+"PROJECT CPUS MEMORY" per line (e.g. "crypto-sweep 2 3g").
 """
 
 from __future__ import annotations
@@ -36,7 +38,8 @@ import time
 from pathlib import Path
 
 COMPOSE_FILES = ("compose.yaml", "compose.yml", "docker-compose.yaml", "docker-compose.yml")
-ACTIONS = ("deploy", "check", "stop", "restart", "status", "logs")
+ACTIONS = ("deploy", "check", "stop", "restart", "status", "logs", "exec")
+SERVICE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]*")
 DEPLOY_TIMEOUT = 30 * 60
 EXIT_MARK = "\x00appd-exit "
 
@@ -89,6 +92,22 @@ def extra_mounts(name: str, file: Path) -> list[Path]:
         if len(parts) == 2 and parts[0] == name:
             paths.append(Path(os.path.realpath(parts[1].strip())))
     return paths
+
+
+def project_limits(name: str, file: Path, cpus: float, memory: int) -> tuple[float, int]:
+    """The project's share: the default, or the one the user gives it."""
+    try:
+        lines = file.read_text().splitlines()
+    except OSError:
+        return cpus, memory
+    for line in lines:
+        parts = line.split("#", 1)[0].split()
+        if len(parts) == 3 and parts[0] == name:
+            try:
+                return float(parts[1]), parse_size(parts[2])
+            except (ValueError, Refused) as e:
+                log(f"{file}: bad line for {name}: {e}")
+    return cpus, memory
 
 
 def check(cfg: dict, project: Path, max_cpus: float, max_memory: int,
@@ -295,6 +314,17 @@ class Project:
             tail = args[0] if args and args[0].isdigit() else "100"
             return self.docker(*self.compose_args(), "logs", "--no-color", "--timestamps",
                                "--tail", str(min(int(tail), 5000)), out=out)
+        if action == "exec":
+            # A command in one of the app's running containers, no TTY nor stdin; the exec's
+            # options are appd's, whatever the arguments say.
+            if len(args) < 2 or not SERVICE.fullmatch(args[0]):
+                out("usage: app exec SERVICE COMMAND [ARGS...]\n")
+                return 2
+            if not self.deployed.exists():
+                out("the app isn't deployed\n")
+                return 1
+            return self.docker(*self.compose_args(), "exec", "-T", args[0], *args[1:], out=out,
+                               timeout=DEPLOY_TIMEOUT)
         if action == "stop":
             return self.docker(*self.compose_args(), "down", "--remove-orphans", out=out)
         return self.docker(*self.compose_args(), "restart", out=out)
@@ -302,7 +332,9 @@ class Project:
     def deploy(self, out, only_check: bool) -> int:
         try:
             cfg = self.resolved(out)
-            notes = check(cfg, self.path.resolve(), self.daemon.max_cpus, self.daemon.max_memory, self.extra())
+            cpus, memory = project_limits(self.name, self.daemon.limits_file, self.daemon.max_cpus,
+                                          self.daemon.max_memory)
+            notes = check(cfg, self.path.resolve(), cpus, memory, self.extra())
         except Refused as e:
             out(f"refused: {e}\n")
             return 1
@@ -328,7 +360,7 @@ class Project:
         try:
             request = json.loads(f.readline() or "{}")
             action = str(request.get("action", ""))
-            args = [str(a) for a in request.get("args") or []][:4]
+            args = [str(a)[:65536] for a in request.get("args") or []][:256]
         except ValueError:
             action, args = "", []
 
@@ -379,6 +411,7 @@ class Appd:
         self.projects: dict[str, Project] = {}
         config = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config")
         self.mounts_file = config / "appd" / "mounts"
+        self.limits_file = config / "appd" / "limits"
 
     def scan(self) -> None:
         names = {p.name for p in self.root.iterdir()

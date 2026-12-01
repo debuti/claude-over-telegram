@@ -7,6 +7,9 @@
     app logs [N]       the last N lines of its logs (default 100)
     app restart        restart its containers
     app stop           stop and remove its containers (named volumes stay)
+    app exec SERVICE COMMAND [ARGS...]
+                       run a command in a running container of the app (no TTY nor
+                       stdin; up to 30 minutes)
 """
 import json
 import socket

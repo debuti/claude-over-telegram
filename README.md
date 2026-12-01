@@ -427,18 +427,22 @@ Agents have no Docker, so deploying goes through `appd`, a small daemon on the h
 apart from the bot (`appd/install.sh <the projects' folder>`, a systemd user service).
 It gives every project folder a socket, which the bot mounts only in that project's
 container, with an `app` command: `app check`, `app deploy` (build and start),
-`app status`, `app logs [N]`, `app restart`, `app stop`. Nothing else can be asked,
-and only about the project's own compose file. Before deploying, the file as Compose
+`app status`, `app logs [N]`, `app restart`, `app stop`, and `app exec SERVICE CMD…`
+(a command in one of the app's running containers, without TTY or stdin). Nothing else
+can be asked, and only about the project's own compose file. Before deploying, the file as Compose
 resolves it must pass a check, or nothing runs:
 
 - no `privileged`, `cap_add`, devices, host namespaces (`pid`, `ipc`, `userns_mode`…),
-  `container_name`, external volumes or networks, volume `driver_opts`, build `ssh`;
+  `container_name`, external volumes or networks, volume `driver_opts`, build `ssh`,
+  volumes or networks named outside the project;
 - no host path (bind mount, env file, secret, build context) outside the project's
   folder; symlinks are followed, and the mounts are checked again once up;
   other host paths only if you list them in `~/.config/appd/mounts`, out of the
   agents' reach, as `PROJECT PATH` lines (e.g. `telegram-dl-bot /media/hd_media`);
 - every service sets CPU and memory limits (`deploy.resources.limits`), adding up to
-  at most `APPD_MAX_CPUS` (2) and `APPD_MAX_MEMORY` (2g) per project. Services under a
+  at most `APPD_MAX_CPUS` (2) and `APPD_MAX_MEMORY` (2g) per project, or the share you
+  give it in `~/.config/appd/limits` as `PROJECT CPUS MEMORY` lines (e.g.
+  `crypto-sweep 2 3g`). Services under a
   `profiles:` are checked but neither counted nor deployed.
 
 What runs is that checked copy, with `no-new-privileges` and a pids limit added. The
