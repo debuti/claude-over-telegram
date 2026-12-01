@@ -95,17 +95,6 @@ else
     docker update --cpus "$COT_CPUS" --memory "$COT_MEMORY" --memory-swap "$swap" "$COT_NAME" >/dev/null
 fi
 
-# COT_SERVICE: the project's .tg-service command, started detached instead of Claude (the
-# container stays while it runs).
-if [[ -n "${COT_SERVICE:-}" ]]; then
-    service_args=(exec -d -w "$PWD")
-    [[ -z "$home" ]] || service_args+=(-e "NPM_CONFIG_PREFIX=$HOME/.local")
-    path="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
-    [[ -z "$home" ]] || path="$HOME/.local/bin:$path"
-    [[ -z "${COT_PATH:-}" ]] || path="$COT_PATH:$path"
-    exec docker "${service_args[@]}" -e "PATH=$path" "$COT_NAME" sh -c "$COT_SERVICE" 9>&-
-fi
-
 # A Claude from an earlier connection may still run: docker exec doesn't stop it when
 # the bot goes away. Two on the same conversation answer into the void, so end it.
 docker exec "$COT_NAME" sh -c 'pkill -x claude || exit 0

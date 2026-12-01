@@ -403,21 +403,10 @@ to it with its full context; `/new` starts a fresh one. Don't keep the same
 conversation open in the terminal and in Telegram at once: both would append to
 the same transcript.
 
-## Persistent services
-
-A project that must keep something running (its own bot, a server) can name its
-start command in a `.tg-service` file in its folder: the first line that isn't
-blank or a `#` comment. With `SANDBOX_DOCKER` on, the bot runs it in that
-project's container (making the container if need be, for its most recently
-active topic) when it starts and every 5 minutes after, without waking Claude or
-spending tokens. So the command must do nothing when the service already runs
-(check a pid file, say) and start it detached. The container stays while the
-service runs; after a reboot the bot (as a systemd service) brings it back.
-
 ## Apps next to their agents (appd)
 
-`.tg-service` ties an app to the bot and to its agent's container. Instead, an app can
-be a compose file in its project's folder (`compose.yaml` or `docker-compose.yml`),
+A project that must keep something running (its own bot, a server) does it as a
+compose file in its project's folder (`compose.yaml` or `docker-compose.yml`),
 deployed as its own containers next to the agent's, not inside it (no Docker in
 Docker): once up, they are plain Docker containers, brought back by their restart
 policy (`restart: unless-stopped`) after a crash or a reboot, whether the bot runs or
