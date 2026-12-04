@@ -105,10 +105,10 @@ docker exec "$COT_NAME" sh -c 'pkill -x claude || exit 0
 exec_args=(exec -i -w "$PWD")
 # Binaries from mounted folders first, then those installed in the home (npm -g goes
 # there too), then the image's own.
-path="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+path="/usr/local/cargo/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 [[ -z "$home" ]] || { path="$HOME/.local/bin:$path"; exec_args+=(-e "NPM_CONFIG_PREFIX=$HOME/.local"); }
 [[ -z "${COT_PATH:-}" ]] || path="$COT_PATH:$path"
-[[ "$path" == /usr/local/sbin:* ]] || exec_args+=(-e "PATH=$path")
+exec_args+=(-e "PATH=$path")
 # Commands below Claude in priority (containers from before 2.7 lack the script).
 docker exec "$COT_NAME" test -x /usr/local/bin/cot-shell \
     && exec_args+=(-e CLAUDE_CODE_SHELL_PREFIX=/usr/local/bin/cot-shell)

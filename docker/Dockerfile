@@ -19,6 +19,13 @@ RUN curl -fsSL https://packages.adoptium.net/artifactory/api/gpg/key/public \
     && rm -rf /var/lib/apt/lists/*
 ENV JAVA_HOME=/usr/lib/jvm/temurin-21-jdk-amd64
 
+# Rust (stable, with clippy and rustfmt), writable by the agent so cargo install and
+# rustup can add to it.
+ENV RUSTUP_HOME=/usr/local/rustup CARGO_HOME=/usr/local/cargo PATH=/usr/local/cargo/bin:$PATH
+RUN curl -fsSL https://sh.rustup.rs | sh -s -- -y --no-modify-path --profile minimal \
+        --default-toolchain stable --component clippy,rustfmt \
+    && chmod -R a+w "$RUSTUP_HOME" "$CARGO_HOME"
+
 # The host user, under the same uid and home: files keep their owner, and ssh, git and
 # Claude find their settings in the mounted home paths.
 ARG USER_NAME USER_ID GROUP_ID HOME_DIR
