@@ -37,7 +37,7 @@ RUN mkdir -p "$ANDROID_HOME/cmdline-tools" && cd /tmp \
     && unzip -q clt.zip && mv cmdline-tools "$ANDROID_HOME/cmdline-tools/latest" && rm clt.zip \
     && yes | sdkmanager --licenses > /dev/null \
     && sdkmanager "platform-tools" "platforms;android-36" "platforms;android-37.0" \
-        "build-tools;36.0.0" "build-tools;36.1.0" > /dev/null \
+        "build-tools;35.0.0" "build-tools;36.0.0" "build-tools;36.1.0" > /dev/null \
     && chmod -R a+w "$ANDROID_HOME"
 
 # The host user, under the same uid and home: files keep their owner, and ssh, git and
