@@ -5,7 +5,7 @@ FROM mcr.microsoft.com/playwright:v1.56.1-noble
 RUN apt-get update \
     && apt-get install -y --no-install-recommends \
         build-essential ca-certificates curl gh git jq openssh-client python3 python3-pip \
-        python3-venv ripgrep unzip zip \
+        python3-venv ripgrep unzip zip ffmpeg \
     && rm -rf /var/lib/apt/lists/*
 
 # A whole JDK of its own (Eclipse Temurin, Adoptium's apt repo), for Gradle and Android
@@ -25,6 +25,20 @@ ENV RUSTUP_HOME=/usr/local/rustup CARGO_HOME=/usr/local/cargo PATH=/usr/local/ca
 RUN curl -fsSL https://sh.rustup.rs | sh -s -- -y --no-modify-path --profile minimal \
         --default-toolchain stable --component clippy,rustfmt \
     && chmod -R a+w "$RUSTUP_HOME" "$CARGO_HOME"
+
+# uv, for Python projects.
+RUN curl -LsSf https://astral.sh/uv/install.sh | env UV_INSTALL_DIR=/usr/local/bin UV_NO_MODIFY_PATH=1 sh
+
+# Android SDK, writable by the agent so sdkmanager can add platforms, the NDK and so on.
+ENV ANDROID_HOME=/opt/android-sdk
+ENV PATH=$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/platform-tools:$PATH
+RUN mkdir -p "$ANDROID_HOME/cmdline-tools" && cd /tmp \
+    && curl -fsSLo clt.zip https://dl.google.com/android/repository/commandlinetools-linux-13114758_latest.zip \
+    && unzip -q clt.zip && mv cmdline-tools "$ANDROID_HOME/cmdline-tools/latest" && rm clt.zip \
+    && yes | sdkmanager --licenses > /dev/null \
+    && sdkmanager "platform-tools" "platforms;android-36" "platforms;android-37.0" \
+        "build-tools;36.0.0" "build-tools;36.1.0" > /dev/null \
+    && chmod -R a+w "$ANDROID_HOME"
 
 # The host user, under the same uid and home: files keep their owner, and ssh, git and
 # Claude find their settings in the mounted home paths.

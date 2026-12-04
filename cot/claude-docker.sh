@@ -105,7 +105,7 @@ docker exec "$COT_NAME" sh -c 'pkill -x claude || exit 0
 exec_args=(exec -i -w "$PWD")
 # Binaries from mounted folders first, then those installed in the home (npm -g goes
 # there too), then the image's own.
-path="/usr/local/cargo/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+path="/opt/android-sdk/cmdline-tools/latest/bin:/opt/android-sdk/platform-tools:/usr/local/cargo/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 [[ -z "$home" ]] || { path="$HOME/.local/bin:$path"; exec_args+=(-e "NPM_CONFIG_PREFIX=$HOME/.local"); }
 [[ -z "${COT_PATH:-}" ]] || path="$COT_PATH:$path"
 exec_args+=(-e "PATH=$path")
