@@ -41,9 +41,11 @@ spec+=" nnp"
 current="$(docker container inspect -f '{{.State.Running}} {{index .Config.Labels "cot.spec"}}' "$COT_NAME" 2>/dev/null || true)"
 # Starting anew removes the container with everything running in it (a detached build, a
 # dev server) and its /tmp. While anything but its keepers (see container.py) runs, keep
-# it as it is: the new settings apply once it is idle.
+# it as it is: the new settings apply once it is idle. Daemons that never quit by
+# themselves (adb's server, Gradle's and Kotlin's) don't count: they would keep it forever.
 busy() {
-    docker top "$COT_NAME" -eo pid,comm 2>/dev/null | tail -n +2 | awk '{print $2}' \
+    docker top "$COT_NAME" -eo pid,args 2>/dev/null | tail -n +2 \
+        | awk '!/adb .*fork-server|GradleDaemon|KotlinCompileDaemon/ {n=$2; sub(".*/", "", n); print n}' \
         | grep -qvxE 'docker-init|sleep|claude'
 }
 if [[ "$current" == true* && "$current" != "true $spec" ]] && busy; then
