@@ -25,6 +25,22 @@ WRAPPER = Path(__file__).with_name("claude-docker.sh")
 DOCKERFILE = REPO_DIR / "docker" / "Dockerfile"
 # What runs in an idle container: its init, the process keeping it up, a Claude on its way out.
 KEEPERS = {"docker-init", "sleep", "claude"}
+# Daemons that never quit by themselves (adb's server, Gradle's and Kotlin's): they don't
+# keep a container either, or it would never go (claude-docker.sh's busy() does the same).
+DAEMONS = re.compile(r"adb .*fork-server|GradleDaemon|KotlinCompileDaemon")
+
+
+def busy(ps_args: str) -> list[str]:
+    """What still works in a container, from `docker top NAME -eo pid,args`."""
+    found = []
+    for line in ps_args.splitlines()[1:]:
+        fields = line.split(None, 1)
+        if len(fields) < 2 or DAEMONS.search(fields[1]):
+            continue
+        name = fields[1].split()[0].rsplit("/", 1)[-1]
+        if name not in KEEPERS:
+            found.append(name)
+    return found
 
 
 def _docker(*args: str, check: bool = True, **kwargs) -> subprocess.CompletedProcess:
@@ -72,12 +88,10 @@ def any_running() -> bool:
 def reap(name: str) -> None:
     """End Claude in the container, and remove it unless something else still runs there."""
     stop_claude(name)
-    top = _docker("top", name, "-eo", "pid,comm", capture_output=True, check=False)
+    top = _docker("top", name, "-eo", "pid,args", capture_output=True, check=False)
     if top.returncode == 0:  # not running: nothing to wait for
-        busy = [line.split(None, 1)[1] for line in top.stdout.splitlines()[1:] if line.split(None, 1)[1:]]
-        busy = [comm for comm in busy if comm.strip() not in KEEPERS]
-        if busy:
-            log.info("keeping %s, still running: %s", name, ", ".join(busy[:5]))
+        if working := busy(top.stdout):
+            log.info("keeping %s, still running: %s", name, ", ".join(working[:5]))
             return
     _docker("rm", "-f", name, capture_output=True, check=False)
 
