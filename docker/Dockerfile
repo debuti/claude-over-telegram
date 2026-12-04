@@ -8,6 +8,17 @@ RUN apt-get update \
         python3-venv ripgrep unzip zip \
     && rm -rf /var/lib/apt/lists/*
 
+# A whole JDK of its own (Eclipse Temurin, Adoptium's apt repo), for Gradle and Android
+# builds: the host's Java, mounted, lacks javac and points at its /etc config and certs.
+RUN curl -fsSL https://packages.adoptium.net/artifactory/api/gpg/key/public \
+        | gpg --dearmor -o /usr/share/keyrings/adoptium.gpg \
+    && echo "deb [signed-by=/usr/share/keyrings/adoptium.gpg] https://packages.adoptium.net/artifactory/deb $(. /etc/os-release && echo "$VERSION_CODENAME") main" \
+        > /etc/apt/sources.list.d/adoptium.list \
+    && apt-get update \
+    && apt-get install -y --no-install-recommends temurin-21-jdk \
+    && rm -rf /var/lib/apt/lists/*
+ENV JAVA_HOME=/usr/lib/jvm/temurin-21-jdk-amd64
+
 # The host user, under the same uid and home: files keep their owner, and ssh, git and
 # Claude find their settings in the mounted home paths.
 ARG USER_NAME USER_ID GROUP_ID HOME_DIR
