@@ -105,10 +105,13 @@ docker exec "$COT_NAME" sh -c 'pkill -x claude || exit 0
 
 # Only what Claude needs from the bot's environment: never the Telegram token.
 exec_args=(exec -i -w "$PWD")
-# Binaries from mounted folders first, then those installed in the home (npm -g goes
-# there too), then the image's own.
+# Binaries from mounted folders first, then those installed in the home (npm -g and
+# cargo install go there too, so they outlive the container), then the image's own.
 path="/opt/android-sdk/cmdline-tools/latest/bin:/opt/android-sdk/platform-tools:/usr/local/cargo/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
-[[ -z "$home" ]] || { path="$HOME/.local/bin:$path"; exec_args+=(-e "NPM_CONFIG_PREFIX=$HOME/.local"); }
+[[ -z "$home" ]] || {
+    path="$HOME/.local/bin:$HOME/.cargo/bin:$path"
+    exec_args+=(-e "NPM_CONFIG_PREFIX=$HOME/.local" -e "CARGO_HOME=$HOME/.cargo")
+}
 [[ -z "${COT_PATH:-}" ]] || path="$COT_PATH:$path"
 exec_args+=(-e "PATH=$path")
 # Commands below Claude in priority (containers from before 2.7 lack the script).

@@ -120,7 +120,7 @@ All settings live in `.env` next to the code (see `.env.example`):
 | `DOCKER_MEMORY`    | `4g`       | Memory each container may use                                   |
 | `DOCKER_LIMITS`    | (empty)    | Per-folder limits, `folder=cpus[:memory],…` (e.g. `web=4:6g`); applied to running containers too |
 | `DOCKER_MOUNTS`    | (empty)    | Extra host paths containers see, read-only unless `:rw`: `folder=path[+path],…`, `*` for every folder (e.g. `*=~/tools+~/shared:rw,web=~/workspace`); containers are recreated to add them once nothing runs in them |
-| `DOCKER_PATH`      | (empty)    | Directories put first on the containers' PATH, `:`-separated (e.g. `~/tools/go/bin`; the image already has Node, Python, a JDK (Temurin 21), Rust, uv, ffmpeg and the Android SDK) |
+| `DOCKER_PATH`      | (empty)    | Directories put first on the containers' PATH, `:`-separated (e.g. `~/tools/go/bin`; the image already has Node, Python, a JDK (Temurin 21), Rust (with the wasm and Android targets), wasm-bindgen, uv, ffmpeg and the Android SDK with its NDK) |
 | `DOCKER_EXCLUDE`   | (empty)    | Comma-separated folders whose conversations run on the host, outside Docker; the workdir's own name puts the General chat (which works in the workdir) there |
 | `SANDBOX_BASH`     | `false`    | Without Docker: confine Bash writes to the workdir too          |
 | `CLAUDE_CLI_PATH`  | (bundled)  | Use this `claude` binary instead of the one bundled with the SDK |
