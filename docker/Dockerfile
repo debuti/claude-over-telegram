@@ -1,4 +1,5 @@
-# Where each conversation's Claude runs when SANDBOX_DOCKER is on (the default).
+# Where each conversation's Claude runs when SANDBOX_DOCKER is on (the default): the basic
+# image. Folders with an Android app get Dockerfile.android, built on top of this one.
 # Playwright's image brings Node and browsers, so end-to-end tests run in here too.
 FROM mcr.microsoft.com/playwright:v1.56.1-noble
 
@@ -37,18 +38,6 @@ RUN v=0.2.129 && curl -fsSL "https://github.com/wasm-bindgen/wasm-bindgen/releas
 
 # uv, for Python projects.
 RUN curl -LsSf https://astral.sh/uv/install.sh | env UV_INSTALL_DIR=/usr/local/bin UV_NO_MODIFY_PATH=1 sh
-
-# Android SDK, writable by the agent so sdkmanager can add platforms, the NDK and so on.
-ENV ANDROID_HOME=/opt/android-sdk
-ENV PATH=$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/platform-tools:$PATH
-RUN mkdir -p "$ANDROID_HOME/cmdline-tools" && cd /tmp \
-    && curl -fsSLo clt.zip https://dl.google.com/android/repository/commandlinetools-linux-13114758_latest.zip \
-    && unzip -q clt.zip && mv cmdline-tools "$ANDROID_HOME/cmdline-tools/latest" && rm clt.zip \
-    && yes | sdkmanager --licenses > /dev/null \
-    && sdkmanager "platform-tools" "platforms;android-36" "platforms;android-37.0" \
-        "build-tools;35.0.0" "build-tools;36.0.0" "build-tools;36.1.0" \
-        "ndk;29.0.14206865" > /dev/null \
-    && chmod -R a+w "$ANDROID_HOME"
 
 # The host user, under the same uid and home: files keep their owner, and ssh, git and
 # Claude find their settings in the mounted home paths.

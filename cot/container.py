@@ -23,6 +23,7 @@ log = logging.getLogger(__name__)
 
 WRAPPER = Path(__file__).with_name("claude-docker.sh")
 DOCKERFILE = REPO_DIR / "docker" / "Dockerfile"
+ANDROID_DOCKERFILE = REPO_DIR / "docker" / "Dockerfile.android"
 # What runs in an idle container: its init, the process keeping it up, a Claude on its way out.
 KEEPERS = {"docker-init", "sleep", "claude"}
 # Daemons that never quit by themselves (adb's server, Gradle's and Kotlin's): they don't
@@ -47,8 +48,22 @@ def _docker(*args: str, check: bool = True, **kwargs) -> subprocess.CompletedPro
     return subprocess.run(["docker", *args], check=check, text=True, **kwargs)
 
 
-def _image() -> str:
-    """Build the image unless this Dockerfile and user already have one."""
+# The images a folder can run in: the basic one, and Android's built on top of it.
+IMAGES = ("basic", "android")
+
+
+def _build(image: str, dockerfile: Path, build_args: dict[str, str]) -> None:
+    if _docker("image", "inspect", image, capture_output=True, check=False).returncode != 0:
+        log.info("building %s (the first time takes a few minutes)", image)
+        _docker(
+            "build", "-t", image, "-f", str(dockerfile),
+            *(a for k, v in build_args.items() for a in ("--build-arg", f"{k}={v}")),
+            str(dockerfile.parent),
+        )
+
+
+def _images() -> dict[str, str]:
+    """Build the images unless these Dockerfiles and user already have them."""
     build_args = {
         "USER_NAME": getpass.getuser(),
         "USER_ID": str(os.getuid()),
@@ -56,15 +71,11 @@ def _image() -> str:
         "HOME_DIR": str(Path.home()),
     }
     digest = hashlib.sha256(DOCKERFILE.read_bytes() + repr(sorted(build_args.items())).encode()).hexdigest()
-    image = f"cot-agent:{digest[:12]}"
-    if _docker("image", "inspect", image, capture_output=True, check=False).returncode != 0:
-        log.info("building %s (the first time takes a few minutes)", image)
-        _docker(
-            "build", "-t", image, "-f", str(DOCKERFILE),
-            *(a for k, v in build_args.items() for a in ("--build-arg", f"{k}={v}")),
-            str(DOCKERFILE.parent),
-        )
-    return image
+    basic = f"cot-agent:{digest[:12]}"
+    _build(basic, DOCKERFILE, build_args)
+    android = f"cot-agent-android:{hashlib.sha256(basic.encode() + ANDROID_DOCKERFILE.read_bytes()).hexdigest()[:12]}"
+    _build(android, ANDROID_DOCKERFILE, {"BASE": basic})
+    return {"basic": basic, "android": android}
 
 
 def stop_claude(name: str) -> None:
@@ -96,7 +107,8 @@ def reap(name: str) -> None:
     _docker("rm", "-f", name, capture_output=True, check=False)
 
 
-def _bytes(size: str) -> int:
+def size_bytes(size: str) -> int:
+    """"4g" and the like, as docker reads them, in bytes."""
     units = {"b": 1, "k": 1024, "m": 1024**2, "g": 1024**3, "t": 1024**4}
     size = size.strip().lower().removesuffix("b") or "0"
     unit = size[-1] if size[-1] in units else "b"
@@ -105,7 +117,7 @@ def _bytes(size: str) -> int:
 
 def limits(cpus: str, memory: str) -> dict[str, str]:
     """Env for claude-docker.sh; swap as much again as memory, as docker does by default."""
-    mem = _bytes(memory)
+    mem = size_bytes(memory)
     return {"COT_CPUS": cpus, "COT_MEMORY": str(mem), "COT_MEMORY_SWAP": str(2 * mem)}
 
 
@@ -113,9 +125,9 @@ def bundled_cli() -> str:
     return str(Path(claude_agent_sdk.__file__).parent / "_bundled" / "claude")
 
 
-def prepare(cfg: Config, keep: set[str] = frozenset()) -> tuple[str, dict[str, str]]:
-    """Image ready and leftovers gone, but for those in keep (waiting for an alarm);
-    returns the CLI path and env to give the SDK."""
+def prepare(cfg: Config, keep: set[str] = frozenset()) -> tuple[str, dict[str, str], dict[str, str]]:
+    """Images ready and leftovers gone, but for those in keep (waiting for an alarm);
+    returns the CLI path, the env to give the SDK and the image of each kind."""
     if not shutil.which("docker"):
         raise SystemExit("SANDBOX_DOCKER is on but docker is not installed (or set SANDBOX_DOCKER=false)")
     try:
@@ -136,8 +148,5 @@ def prepare(cfg: Config, keep: set[str] = frozenset()) -> tuple[str, dict[str, s
     claude = cfg.cli_path or bundled_cli()
     # The SDK checks the CLI version on every connect: a whole container each time.
     os.environ["CLAUDE_AGENT_SDK_SKIP_VERSION_CHECK"] = "1"
-    env = {
-        "COT_IMAGE": _image(),
-        "COT_CLAUDE": str(Path(claude).resolve()),
-    }
-    return str(WRAPPER), env
+    env = {"COT_CLAUDE": str(Path(claude).resolve())}
+    return str(WRAPPER), env, _images()

@@ -1,0 +1,24 @@
+# The basic image plus Android's SDK, for folders with an Android app (chosen per folder).
+# Their containers also get the host's /dev/kvm (claude-docker.sh), for the emulator.
+ARG BASE
+FROM ${BASE}
+
+# Libraries the emulator needs even headless.
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends \
+        libpulse0 libgl1 libnss3 libxkbfile1 libxcb-cursor0 libbsd0 \
+    && rm -rf /var/lib/apt/lists/*
+
+# Android SDK, writable by the agent so sdkmanager can add platforms, the NDK and so on.
+# The emulator and an x86_64 system image too, run headless on the host's KVM: tests and
+# Play screenshots. AVDs go to the agent's home.
+ENV ANDROID_HOME=/opt/android-sdk
+ENV PATH=$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$PATH
+RUN mkdir -p "$ANDROID_HOME/cmdline-tools" && cd /tmp \
+    && curl -fsSLo clt.zip https://dl.google.com/android/repository/commandlinetools-linux-13114758_latest.zip \
+    && unzip -q clt.zip && mv cmdline-tools "$ANDROID_HOME/cmdline-tools/latest" && rm clt.zip \
+    && yes | sdkmanager --licenses > /dev/null \
+    && sdkmanager "platform-tools" "platforms;android-36" "platforms;android-37.0" \
+        "build-tools;35.0.0" "build-tools;36.0.0" "build-tools;36.1.0" \
+        "ndk;29.0.14206865" "emulator" "system-images;android-36;google_apis;x86_64" > /dev/null \
+    && chmod -R a+w "$ANDROID_HOME"

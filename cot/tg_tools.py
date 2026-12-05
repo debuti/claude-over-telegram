@@ -77,12 +77,19 @@ SET_ALARM_SCHEMA = {
             "maximum": ALARM_TIMES_MAX,
             "description": "Optional, with every_minutes: how many times it rings in all, the first included.",
         },
+        "hibernate": {
+            "type": "boolean",
+            "description": "Default true: your process ends until it rings and the user's messages wait for it, "
+            "for when you have nothing to do but wait (a job running). false: a plain reminder; you aren't "
+            "stopped and the user's messages reach you as usual (a reminder days away, a later check).",
+        },
     },
     "required": ["minutes", "reason"],
 }
 
-# (minutes, reason, every_minutes, times) -> what became of it. Raises ValueError if the request makes no sense.
-Alarm = Callable[[int, str, int | None, int | None], Awaitable[str]]
+# (minutes, reason, every_minutes, times, hibernate) -> what became of it.
+# Raises ValueError if the request makes no sense.
+Alarm = Callable[[int, str, int | None, int | None, bool], Awaitable[str]]
 
 
 @dataclass
@@ -150,9 +157,11 @@ def make_server(
     @tool(
         "set_alarm",
         "Ask to be woken up later with a message, instead of checking on something over and over (a test "
-        "run, a build, a deploy). This returns at once: the alarm is set only if the user approves it with "
-        "a button. Once it's approved the bot ends your process, so anything you run that isn't detached "
-        "(setsid nohup) stops: start the job detached first, then ask, then end your turn. When it rings "
+        "run, a build, a deploy), or to be reminded of something later. This returns at once: the alarm is "
+        "set only if the user approves it with a button. Once it's approved, unless hibernate is false, the "
+        "bot ends your process, so anything you run that isn't detached (setsid nohup) stops: start the job "
+        "detached first, then ask, then end your turn; the user's messages wait for the alarm meanwhile. "
+        "With hibernate false nothing stops and their messages reach you as usual. When it rings "
         "you get a message with the reason. With every_minutes it rings again and again (a daily check, a "
         "watch every few hours) until the user cancels it or it has rung `times` times; the user's messages "
         "reach you between rings as usual, they don't wait for it.",
@@ -167,6 +176,7 @@ def make_server(
                     str(args["reason"]),
                     int(every) if every else None,
                     int(times) if times else None,
+                    args.get("hibernate", True) is not False,
                 )
             )
         except (ValueError, TypeError) as e:

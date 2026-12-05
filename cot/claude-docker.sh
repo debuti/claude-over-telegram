@@ -38,6 +38,8 @@ spec="$COT_IMAGE $PWD $(stat -c %Y "$COT_CLAUDE")"
 [[ -z "$mounts" ]] || spec+=" mounts:$(printf %s "$mounts" | md5sum | cut -c1-8)"
 [[ -z "$appd" ]] || spec+=" appd"
 spec+=" nnp"
+# The host's KVM, for the Android image's emulator: only the device, nothing else.
+[[ -n "${COT_KVM:-}" && -c /dev/kvm ]] && spec+=" kvm"
 current="$(docker container inspect -f '{{.State.Running}} {{index .Config.Labels "cot.spec"}}' "$COT_NAME" 2>/dev/null || true)"
 # Starting anew removes the container with everything running in it (a detached build, a
 # dev server) and its /tmp. While anything but its keepers (see container.py) runs, keep
@@ -65,6 +67,7 @@ if [[ "$current" != "true $spec" ]]; then
         -v "$PWD:$PWD"
         -v "$COT_CLAUDE:/usr/local/bin/claude:ro"
         -v "$(dirname "$0")/nice-shell.sh:/usr/local/bin/cot-shell:ro")
+    [[ "$spec" != *" kvm"* ]] || args+=(--device /dev/kvm --group-add "$(stat -c %g /dev/kvm)")
     [[ -z "$appd" ]] || args+=(-v "$appd:/run/appd" -v "$(dirname "$0")/../appd/app:/usr/local/bin/app:ro")
     if [[ -n "$home" ]]; then
         mkdir -p "$home"
@@ -107,7 +110,7 @@ docker exec "$COT_NAME" sh -c 'pkill -x claude || exit 0
 exec_args=(exec -i -w "$PWD")
 # Binaries from mounted folders first, then those installed in the home (npm -g and
 # cargo install go there too, so they outlive the container), then the image's own.
-path="/opt/android-sdk/cmdline-tools/latest/bin:/opt/android-sdk/platform-tools:/usr/local/cargo/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+path="/opt/android-sdk/cmdline-tools/latest/bin:/opt/android-sdk/platform-tools:/opt/android-sdk/emulator:/usr/local/cargo/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 [[ -z "$home" ]] || {
     path="$HOME/.local/bin:$HOME/.cargo/bin:$path"
     exec_args+=(-e "NPM_CONFIG_PREFIX=$HOME/.local" -e "CARGO_HOME=$HOME/.cargo")

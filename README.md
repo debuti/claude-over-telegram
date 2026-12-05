@@ -119,6 +119,7 @@ All settings live in `.env` next to the code (see `.env.example`):
 | `DOCKER_CPUS`      | `2`        | CPUs each container may use                                     |
 | `DOCKER_MEMORY`    | `4g`       | Memory each container may use                                   |
 | `DOCKER_LIMITS`    | (empty)    | Per-folder limits, `folder=cpus[:memory],…` (e.g. `web=4:6g`); applied to running containers too |
+| `DOCKER_ANDROID_LIMITS` | `4:8g` | At least these `cpus:memory` for folders on the Android image (/image), for the emulator |
 | `DOCKER_MOUNTS`    | (empty)    | Extra host paths containers see, read-only unless `:rw`: `folder=path[+path],…`, `*` for every folder (e.g. `*=~/tools+~/shared:rw,web=~/workspace`); containers are recreated to add them once nothing runs in them |
 | `DOCKER_PATH`      | (empty)    | Directories put first on the containers' PATH, `:`-separated (e.g. `~/tools/go/bin`; the image already has Node, Python, a JDK (Temurin 21), Rust (with the wasm and Android targets), wasm-bindgen, uv, ffmpeg and the Android SDK with its NDK) |
 | `DOCKER_EXCLUDE`   | (empty)    | Comma-separated folders whose conversations run on the host, outside Docker; the workdir's own name puts the General chat (which works in the workdir) there |
@@ -245,6 +246,7 @@ turns it off.
 | `/menu`    | Settings and commands as buttons, in one message     |
 | `/help`    | List commands                                        |
 | `/cwd`     | Folder of this topic (a first-level folder)          |
+| `/image`   | Image this folder's containers run: basic, or Android (SDK, emulator, KVM, higher limits); asked for a new folder |
 | `/new`     | Start a fresh conversation                           |
 | `/sleep`   | Done for now: no cache warnings, keep-alives, alarms |
 | `/wake`    | Ring the next alarm now, with the messages waiting for it |

@@ -76,6 +76,7 @@ COMMANDS = [
     ("resume", "go back to a past conversation"),
     ("stop", "interrupt Claude and drop queued messages"),
     ("cwd", "directory this conversation works in"),
+    ("image", "the container image this folder runs in (basic or Android)"),
     ("tools", "how much tool activity to show"),
     ("mode", "permission mode"),
     ("model", "switch model"),
@@ -90,6 +91,10 @@ COMMANDS = [
     ("server", "load of the machine the bot runs on"),
     ("restart", "restart the bot (takes up a git pull)"),
 ]
+
+# Which image each folder's containers run (see container.IMAGES), in the state dir.
+IMAGES_FILE = "images.json"
+IMAGE_LABELS = {"basic": "🧱 Basic", "android": "🤖 Android (SDK, emulator, KVM)"}
 
 # /tldr: the summary Claude keeps at the root of each project, and how much of it fits a message.
 TLDR_FILE = "TLDR.md"
@@ -302,10 +307,17 @@ def newer_version(repo: Path) -> str | None:
 
 
 class Bot:
-    def __init__(self, cfg: Config, cli_path: str | None, cli_env: dict[str, str]):
+    def __init__(self, cfg: Config, cli_path: str | None, cli_env: dict[str, str], images: dict[str, str]):
         self.cfg = cfg
         self.cli_path = cli_path
         self.cli_env = cli_env
+        self.images = images  # kind -> docker image
+        # Each folder's image kind, picked when a topic first works there (/image changes it).
+        self.folder_images_path = cfg.state_dir / IMAGES_FILE
+        try:
+            self.folder_images: dict[str, str] = json.loads(self.folder_images_path.read_text())
+        except (OSError, ValueError):
+            self.folder_images = {}
         self.store = Store(cfg.state_dir / "sessions.json")
         usage.history = cfg.state_dir / "usage_history.jsonl"
         self.sessions: dict[Key, Session] = {}
@@ -361,6 +373,7 @@ class Bot:
             MessageHandler(allowed & filters.StatusUpdate.FORUM_TOPIC_EDITED, self._on_topic_edited)
         )
         self.app.add_handler(CommandHandler("new", self._cmd_new, filters=allowed))
+        self.app.add_handler(CommandHandler("image", self._cmd_image, filters=allowed))
         self.app.add_handler(CommandHandler("sleep", self._cmd_sleep, filters=allowed))
         self.app.add_handler(CommandHandler("wake", self._cmd_wake, filters=allowed))
         self.app.add_handler(CommandHandler("alarms", self._cmd_alarms, filters=allowed))
@@ -475,8 +488,15 @@ class Bot:
         """How the conversation's Claude starts: in its container, or on the host for excluded folders."""
         if self.cfg.docker and cwd.name not in self.cfg.docker_exclude:
             cpus, memory = self.cfg.docker_limits.get(cwd.name, (self.cfg.docker_cpus, self.cfg.docker_memory))
+            kind = self.folder_images.get(cwd.name, "basic")
+            if kind == "android":  # the emulator and Gradle side by side
+                cpus = max(cpus, self.cfg.docker_android[0], key=float)
+                memory = max(memory, self.cfg.docker_android[1], key=container.size_bytes)
             env = {**self.cli_env, **container.limits(cpus, memory)}
             env["COT_HOME"] = str(self.cfg.state_dir / "homes" / cwd.name)
+            env["COT_IMAGE"] = self.images.get(kind) or self.images["basic"]
+            if kind == "android":
+                env["COT_KVM"] = "1"  # the emulator, at a usable speed
             mounts = self.cfg.docker_mounts.get("*", []) + self.cfg.docker_mounts.get(cwd.name, [])
             if mounts:
                 env["COT_MOUNTS"] = "\n".join(mounts)
@@ -528,7 +548,9 @@ class Bot:
             overview=lambda: self._list_agents(key),
             send=lambda to, text: self._send_to_agents(key, to, text),
         )
-        sess.alarm = lambda minutes, reason, every, times: self._ask_wakeup(key, minutes, reason, every, times)
+        sess.alarm = lambda minutes, reason, every, times, hibernate: self._ask_wakeup(
+            key, minutes, reason, every, times, hibernate
+        )
         sess.start()
         self.sessions[key] = sess
         if state.pending:
@@ -597,7 +619,11 @@ class Bot:
             state.for_alarm.append({"text": text, "ids": ids or []})
             self.store.put(key, state)
             if len(state.for_alarm) == 1:
-                rings = min(w["at"] for w in state.wakeups if w.get("at") and not w.get("every") and not w.get("user"))
+                rings = min(
+                    w["at"]
+                    for w in state.wakeups
+                    if w.get("at") and not w.get("every") and not w.get("user") and w.get("hibernate", True)
+                )
                 await self._output(key).notice(
                     f"⏰ Claude sleeps until its alarm ({_clock(rings)}): your message waits for it. "
                     "/wake to ring it now."
@@ -741,7 +767,13 @@ class Bot:
         return "delivered"
 
     async def _ask_wakeup(
-        self, key: Key, minutes: int, reason: str, every: int | None = None, times: int | None = None
+        self,
+        key: Key,
+        minutes: int,
+        reason: str,
+        every: int | None = None,
+        times: int | None = None,
+        hibernate: bool = True,
     ) -> str:
         """Puts the alarm before the user; it's set only once they approve it."""
         reason = reason.strip()
@@ -765,6 +797,11 @@ class Bot:
         html = (
             f"⏰ <b>Claude asks to be woken up in {_span(minutes)}</b> (at {_clock(now + minutes * 60)})"
             + (f"\n🔁 <b>then {repeats}</b>" if repeats else "")
+            + (
+                "\n💤 It hibernates meanwhile: your messages wait for the alarm (/wake rings it)"
+                if hibernate and not every
+                else "\n🔔 It doesn't hibernate: your messages reach it as usual"
+            )
             + f"\n<pre>{esc(reason)}</pre>"
         )
         wake_id = secrets.token_hex(6)
@@ -788,10 +825,16 @@ class Bot:
                 "asked_at": now,
                 "at": 0.0,
                 "html": html,
+                "hibernate": hibernate,
                 **({"every": every, "times": times, "rung": 0} if every else {}),
             }
         )
         self.store.put(key, state)
+        if not hibernate:
+            return (
+                "Asked the user. If they approve it, a message tells you the reason when it rings; meanwhile "
+                "you go on as usual. If they refuse it, nothing rings and you aren't told."
+            )
         return (
             "Asked the user. If they approve it, the bot ends your process (what isn't detached stops) and "
             "a message wakes you when it rings; if they refuse it, nothing rings and you aren't told. "
@@ -838,7 +881,7 @@ class Bot:
             log.warning("could not update the alarm's message: %s", e)
         if flush:  # no alarm left to wait for: what waited for it goes now
             await self._flush_for_alarm(key)
-        if keyboard and (sess := self.sessions.get(key)) and sess.connected:
+        if keyboard and item.get("hibernate", True) and (sess := self.sessions.get(key)) and sess.connected:
             # Not left to Claude: whatever it would keep polling with goes with its process.
             task = asyncio.create_task(self._put_to_sleep(key, sess))
             self._sleeping.add(task)
@@ -912,7 +955,10 @@ class Bot:
         if sess and (sess.connected or sess.pending):
             return False
         # Not a recurring one: the user's messages don't wait days for it.
-        return any(w.get("at") and not w.get("every") and not w.get("user") for w in state.wakeups)
+        return any(
+            w.get("at") and not w.get("every") and not w.get("user") and w.get("hibernate", True)
+            for w in state.wakeups
+        )
 
     async def _flush_for_alarm(self, key: Key, force: bool = False) -> None:
         """Hand Claude the messages that waited for its alarm, once it rang (force) or none is left."""
@@ -1544,13 +1590,21 @@ class Bot:
         way to ask for it): a guessed one would overwrite what the user called it."""
         sess = self.sessions.get(key)
         state = sess.state if sess else state
-        if not key[1] or not state.title or not self._assigned(key) or time.time() < self._titles_pause:
+        general = not key[1]
+        if general and key[0] > 0:  # a private chat: no topic to rename
+            return
+        if general and not state.title:  # its name until the user renames it (the bot then learns it)
+            state.title = "General"
+        if not state.title or not self._assigned(key) or time.time() < self._titles_pause:
             return
         title = self._title(key, state)
         if title == state.shown_title:
             return
         try:
-            await self.app.bot.edit_forum_topic(key[0], key[1], name=title)
+            if general:
+                await self.app.bot.edit_general_forum_topic(key[0], name=title)
+            else:
+                await self.app.bot.edit_forum_topic(key[0], key[1], name=title)
         except RetryAfter as e:
             self._titles_pause = time.time() + float(e.retry_after)
             return
@@ -1854,9 +1908,51 @@ class Bot:
         if any(s.state.cwd == state.cwd for k, s in self.sessions.items() if k != key):
             msg += "\n⚠️ Another conversation is also working in this directory."
         await self._output(key).notice(msg)
+        if self._dockered(path) and path.name not in self.folder_images:
+            await self._image_picker(key, f"New folder {esc(path.name)}: which image do its containers run?")
         for text, ids in self.no_folder.pop(key, []):
             await self._submit(key, text, ids)
         await self._release(key)
+
+    def _dockered(self, cwd: Path) -> bool:
+        return bool(self.cfg.docker and self.images and cwd.name not in self.cfg.docker_exclude)
+
+    async def _image_picker(self, key: Key, prompt: str) -> None:
+        current = self.folder_images.get(Path(self._state(key).cwd).name, "basic")
+        buttons = [
+            InlineKeyboardButton(("● " if k == current else "") + label, callback_data=f"image:{k}")
+            for k, label in IMAGE_LABELS.items()
+        ]
+        await self._output(key).send_html(prompt, reply_markup=InlineKeyboardMarkup([buttons]))
+
+    async def _cmd_image(self, update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
+        """/image: which image this folder's containers run; buttons to change it."""
+        key = self._key(update)
+        cwd = Path(self._state(key).cwd)
+        if not self._assigned(key) or not self._dockered(cwd):
+            await self._output(key).notice("This conversation doesn't run in a container.")
+            return
+        await self._image_picker(key, f"Image for {esc(cwd.name)}'s containers:")
+
+    async def _on_image(self, key: Key, query, kind: str) -> None:
+        await query.answer()
+        await query.edit_message_reply_markup(None)
+        cwd = Path(self._state(key).cwd)
+        if kind not in IMAGE_LABELS or not self._assigned(key) or not self._dockered(cwd):
+            return
+        changed = self.folder_images.get(cwd.name, "basic") != kind
+        self.folder_images[cwd.name] = kind
+        self.folder_images_path.write_text(json.dumps(self.folder_images, indent=1, sort_keys=True))
+        note = ""
+        if changed:
+            # Its next start takes it up; the container itself is replaced once nothing runs in it.
+            sess = self.sessions.get(key)
+            if sess and sess.pending:
+                note = " From Claude's next start (it's working now)."
+            elif sess:
+                self.sessions.pop(key)
+                await sess.close()
+        await self._output(key).notice(f"{IMAGE_LABELS[kind]} image for {cwd.name}.{note}")
 
     async def _on_topic_created(self, update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
         """A new topic named like a folder of the workdir works there; otherwise ask for one."""
@@ -2534,6 +2630,8 @@ class Bot:
             await query.answer()
             await query.edit_message_reply_markup(None)
             await self._set_cwd(key, rest)
+        elif kind == "image":
+            await self._on_image(key, query, rest)
         elif kind == "menu":
             await self._on_menu(update, ctx, key, query, rest)
         elif kind == "wake":  # the wake picker of 2.12 and before

@@ -433,3 +433,33 @@ def test_restart_stops_the_bot_and_says_so_when_back(bot, tmp_path):
     assert len(stopped) == 1
     asyncio.run(bot._announce_restart())
     assert bot.posted[-1].startswith("✅ Back") and not (tmp_path / "restarted").exists()
+
+
+def test_a_plain_reminder_doesnt_hibernate_nor_hold_messages(bot, monkeypatch):
+    slept = []
+
+    class Sess:
+        connected = True
+        pending = 0
+        container = "cot-me-10"
+
+        async def sleep(self):
+            slept.append(True)
+            return True
+
+    sess = Sess()
+    sess.state = bot.store.get(ME)
+    bot.sessions = {ME: sess}
+    bot._sleeping = set()
+
+    async def go():
+        said = await bot._ask_wakeup(ME, 3 * 24 * 60, "remind about the BIOS fan", hibernate=False)
+        assert "End your turn" not in said and "doesn't hibernate" in bot.posted[0]
+        query = Query(button(bot.asked[0]))
+        await bot._on_button(SimpleNamespace(callback_query=query), None)
+        await asyncio.gather(*bot._sleeping)
+
+    asyncio.run(go())
+    assert not slept
+    bot.sessions = {}  # even once its process is gone, the user's messages don't wait for it
+    assert bot.store.get(ME).wakeups[0]["at"] and not bot._alarm_asleep(ME)

@@ -48,8 +48,8 @@ def main() -> None:
         for w in state.wakeups
         if w.get("at") and w.get("container")
     }
-    cli_path, cli_env = container.prepare(cfg, keep) if cfg.docker else (cfg.cli_path, {})
-    Bot(cfg, cli_path, cli_env).run()
+    cli_path, cli_env, images = container.prepare(cfg, keep) if cfg.docker else (cfg.cli_path, {}, {})
+    Bot(cfg, cli_path, cli_env, images).run()
 
 
 if __name__ == "__main__":
