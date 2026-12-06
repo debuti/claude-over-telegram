@@ -29,6 +29,9 @@ class TgBot:
     async def delete_message(self, chat_id, msg_id):
         pass
 
+    async def edit_general_forum_topic(self, chat_id, name):
+        self.renames.append(("general", name))
+
     async def edit_forum_topic(self, chat_id, thread_id, name):
         self.renames.append(name)
         if self.rename_error:
@@ -582,6 +585,17 @@ async def test_topic_name_shows_the_status_and_only_changes_when_it_does(topic):
     await bot._check_title(TOPIC, state)
     assert bot.app.bot.renames == ["💤·7️⃣·web"]
     assert bot.store.get(TOPIC).shown_title == "💤·7️⃣·web"
+
+
+async def test_general_shows_its_status_after_a_house(topic):
+    bot, state = topic
+    general = (-100, None)
+    state.title = None
+    bot.store.put(general, state)
+    await bot._check_title(general, state)
+    assert bot.app.bot.renames == [("general", "💤·7️⃣·🏠 General")]
+    await bot._check_title((7, None), state)  # a private chat has no topic to rename
+    assert len(bot.app.bot.renames) == 1
 
 
 async def test_topic_name_with_everything_on(topic):

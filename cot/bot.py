@@ -92,6 +92,9 @@ COMMANDS = [
     ("restart", "restart the bot (takes up a git pull)"),
 ]
 
+# Marks General's name: the conversation of the whole workdir, not of one project.
+HOME = "🏠"
+
 # Which image each folder's containers run (see container.IMAGES), in the state dir.
 IMAGES_FILE = "images.json"
 IMAGE_LABELS = {"basic": "🧱 Basic", "android": "🤖 Android (SDK, emulator, KVM)"}
@@ -1593,8 +1596,8 @@ class Bot:
         general = not key[1]
         if general and key[0] > 0:  # a private chat: no topic to rename
             return
-        if general and not state.title:  # its name until the user renames it (the bot then learns it)
-            state.title = "General"
+        if general and not (state.title or "").startswith(HOME):  # the workdir's own, not a project's
+            state.title = f"{HOME} {state.title or 'General'}"
         if not state.title or not self._assigned(key) or time.time() < self._titles_pause:
             return
         title = self._title(key, state)
