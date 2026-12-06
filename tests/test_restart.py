@@ -17,7 +17,7 @@ KEY = (1, 2)
 @pytest.fixture
 def bot(tmp_path, monkeypatch):
     b = object.__new__(Bot)
-    b.cfg = SimpleNamespace(docker=False)
+    b.cfg = SimpleNamespace(docker=False, state_dir=tmp_path)
     b.ttl = 3600
     b.store = Store(tmp_path / "sessions.json")
     b.store.put(KEY, ConvState(cwd=str(tmp_path), session_id="s1"))
@@ -148,3 +148,25 @@ async def test_it_goes_first_to_the_conversation_working_on_the_bot(announcer, t
     announcer.store.put((1, 4), ConvState(cwd=str(REPO_DIR), last_active=10.0))
     await announcer._announce_version()
     assert [key for key, _, _ in announcer.sent] == [(1, 4)]
+
+
+def test_asked_to_restart_once_idle_it_waits_for_no_claude_working(tmp_path):
+    import asyncio
+    from types import SimpleNamespace
+
+    from cot.bot import RESTART_IDLE_FILE, Bot
+
+    b = object.__new__(Bot)
+    b.cfg = SimpleNamespace(state_dir=tmp_path, docker=False)
+    b.login, b._restarting = None, False
+    stopped = []
+    b.app = SimpleNamespace(stop_running=lambda: stopped.append(True))
+    b._all_asleep = lambda: False
+    working = SimpleNamespace(pending=True, waiting=False)
+    b.sessions = {(1, 2): working}
+    (tmp_path / RESTART_IDLE_FILE).touch()
+    asyncio.run(b._restart_if_outdated())
+    assert not stopped
+    working.pending = False
+    asyncio.run(b._restart_if_outdated())
+    assert stopped and b._restarting and not (tmp_path / RESTART_IDLE_FILE).exists()

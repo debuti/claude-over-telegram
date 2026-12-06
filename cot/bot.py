@@ -89,7 +89,7 @@ COMMANDS = [
     ("usagechart", "weekly limits week by week, as a chart (/usagechart session: the 5-hour one)"),
     ("login", "renew Claude's login from here"),
     ("server", "load of the machine the bot runs on"),
-    ("restart", "restart the bot (takes up a git pull)"),
+    ("restart", "restart the bot (takes up a git pull); /restart idle: once no Claude is working"),
 ]
 
 # Marks General's name: the conversation of the whole workdir, not of one project.
@@ -143,6 +143,8 @@ ALARM_USAGE = (
 )
 RESERVE_NAMES = {"session": "5-hour", "weekly_all": "weekly"}
 RESTART_FILE = "restarted"  # in the state dir: the topic a /restart came from, told when the bot is back
+# In the state dir: restart as soon as no Claude is working (/restart idle; or touched by hand, to deploy).
+RESTART_IDLE_FILE = "restart-when-idle"
 VERSION_NOTICE_TRIES = 3  # conversations to try the "new version" notice in
 
 # What goes to Claude, ahead of any waiting messages, to carry on with a turn a lost login cut short.
@@ -1456,10 +1458,16 @@ class Bot:
         key = self._key(update)
         out = self._output(key)
         working = sum(1 for sess in self.sessions.values() if sess.pending)
-        if working and [a.lower() for a in ctx.args or []] != ["now"]:
+        args = [a.lower() for a in ctx.args or []]
+        if working and args == ["idle"]:
+            (self.cfg.state_dir / RESTART_FILE).write_text(json.dumps(list(key)))
+            (self.cfg.state_dir / RESTART_IDLE_FILE).touch()
+            await out.notice(f"♻️ Restarting once no Claude is working ({working} now).")
+            return
+        if working and args != ["now"]:
             await out.notice(
                 f"⚠️ Claude is working in {working} conversation(s): restarting cuts that short. "
-                "/restart now to do it anyway."
+                "/restart idle to do it once none is, /restart now to do it anyway."
             )
             return
         (self.cfg.state_dir / RESTART_FILE).write_text(json.dumps(list(key)))
@@ -1470,6 +1478,7 @@ class Bot:
 
     async def _announce_restart(self) -> None:
         """Back from a /restart: said where it was asked."""
+        (self.cfg.state_dir / RESTART_IDLE_FILE).unlink(missing_ok=True)  # whatever restarted it, it's done
         path = self.cfg.state_dir / RESTART_FILE
         if not path.exists():
             return
@@ -1530,8 +1539,22 @@ class Bot:
         now = time.time()
         return all(costguard.cache_left(now, state.last_api_at, self.ttl) <= 0 for _, state in self.store.items())
 
+    def _none_working(self) -> bool:
+        """No Claude in the middle of a turn nor asking the user: a restart cuts nothing short."""
+        if self.login and self.login.waiting:
+            return False
+        return not any(sess.pending or sess.waiting for sess in self.sessions.values())
+
     async def _restart_if_outdated(self) -> None:
-        """Takes up a new version as soon as everything sleeps, rather than at the daily restart."""
+        """Takes up a new version as soon as everything sleeps, rather than at the daily restart;
+        asked for (RESTART_IDLE_FILE: /restart idle, or a deploy), as soon as no Claude is working."""
+        idle_file = self.cfg.state_dir / RESTART_IDLE_FILE
+        if not self._restarting and idle_file.exists() and self._none_working():
+            idle_file.unlink(missing_ok=True)
+            log.info("restart asked for once idle: no Claude is working now")
+            self._restarting = True
+            self.app.stop_running()
+            return
         if self._restarting or not self._all_asleep():
             return
         version = await asyncio.to_thread(newer_version, REPO_DIR)
