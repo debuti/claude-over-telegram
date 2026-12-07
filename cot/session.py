@@ -586,7 +586,9 @@ class Session:
                 break
             self._gathered.append(item)  # after a /stop this starts afresh
         items, self._gathered = self._gathered, []
-        return items
+        # One taken from the queue just before a limit or a /stop took them all back isn't
+        # in _gathered yet, so they missed it: it's no longer pending, and doesn't go.
+        return [i for i in items if i.get("keepalive") or any(i is p for p in self.state.pending)]
 
     async def _turn(self, items: list[dict]) -> None:
         assert self._client
