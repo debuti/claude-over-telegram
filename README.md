@@ -33,7 +33,7 @@ and only the Telegram users you allow can talk to it.
 ## Requirements
 
 - Linux (macOS should work but is untested; `install-service.sh` is Linux-only).
-- Python 3.10 or newer.
+- Python 3.11 or newer.
 - A Claude subscription (Pro/Max) or an Anthropic API key. The Claude Code CLI
   comes bundled with the SDK, but you need to log in once (see below).
 - A Telegram account.
@@ -575,7 +575,7 @@ Issues and pull requests are welcome. The code is small:
 | `claude-for-inner-agents.md` | What every conversation's Claude is told about the bot, added to its system prompt; its Docker section only in a container |
 
 Run `ruff check .` and `pytest` (`pip install pytest pytest-asyncio`) before sending
-changes; CI runs both on Python 3.10 and 3.13. `COT_DEBUG_TTL_SECONDS` makes the bot
+changes; CI runs both on Python 3.11 and 3.13. `COT_DEBUG_TTL_SECONDS` makes the bot
 assume a shorter cache lifetime (Claude's own is untouched), to try out what depends
 on it in minutes.
 
