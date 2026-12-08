@@ -7,6 +7,8 @@ from pathlib import Path
 
 from dotenv import load_dotenv
 
+from cot import projects as projects_mod
+
 REPO_DIR = Path(__file__).resolve().parent.parent
 
 
@@ -20,12 +22,7 @@ class Config:
     cli_path: str | None
     sandbox_bash: bool
     docker: bool
-    docker_cpus: str
-    docker_memory: str
-    docker_exclude: frozenset[str]
-    docker_mounts: dict[str, list[str]]  # folder ("*": all) -> host paths it also sees, "path[:rw]"
-    docker_path: str  # prepended to PATH in containers, e.g. for binaries in a mounted folder
-    docker_limits: dict[str, tuple[str, str]]  # folder -> (cpus, memory)
+    projects: projects_mod.Projects  # each folder's limits, mounts, PATH and variables (projects.toml)
     docker_android: tuple[str, str]  # at least these (cpus, memory) for folders on the Android image
     compact_at: int  # context tokens at which a conversation compacts, also mid-turn; 0: off
     cache_ttl: str  # auto | 5m | 1h: the prompt cache's lifetime (see costguard.cache_ttl)
@@ -51,17 +48,6 @@ def _limits(spec: str, cpus: str, memory: str) -> dict[str, tuple[str, str]]:
         c, _, m = value.partition(":")
         limits[folder] = (c or cpus, m or memory)
     return limits
-
-
-def _mounts(spec: str) -> dict[str, list[str]]:
-    """"folder=path[:rw][+path…],…" into {folder: ["path", "path:rw", …]}; folder "*" is every one."""
-    mounts: dict[str, list[str]] = {}
-    for item in spec.replace(" ", "").split(","):
-        folder, _, paths = item.partition("=")
-        for p in filter(None, paths.split("+")):
-            path, rw = (p[:-3], ":rw") if p.endswith(":rw") else (p.removesuffix(":ro"), "")
-            mounts.setdefault(folder, []).append(str(Path(path).expanduser()) + rw)
-    return mounts
 
 
 def _minutes(spec: str) -> tuple[int, ...]:
@@ -109,18 +95,11 @@ def load(workdir: Path) -> Config:
         cli_path=os.environ.get("CLAUDE_CLI_PATH") or None,
         sandbox_bash=os.environ.get("SANDBOX_BASH", "").lower() in ("1", "true", "yes"),
         docker=os.environ.get("SANDBOX_DOCKER", "true").lower() in ("1", "true", "yes"),
-        docker_cpus=os.environ.get("DOCKER_CPUS") or "2",
-        docker_memory=os.environ.get("DOCKER_MEMORY") or "4g",
-        docker_limits=_limits(
-            os.environ.get("DOCKER_LIMITS", ""),
-            os.environ.get("DOCKER_CPUS") or "2",
-            os.environ.get("DOCKER_MEMORY") or "4g",
+        projects=projects_mod.load(
+            Path(os.environ.get("PROJECTS_FILE") or REPO_DIR / "projects.toml").expanduser(),
+            Path(os.environ.get("SECRETS_FILE") or "~/.config/cot/secrets.env").expanduser(),
         ),
         docker_android=_limits("x=" + (os.environ.get("DOCKER_ANDROID_LIMITS") or "4:8g"), "4", "8g")["x"],
-        docker_mounts=_mounts(os.environ.get("DOCKER_MOUNTS", "")),
-        docker_path=":".join(
-            str(Path(p).expanduser()) for p in os.environ.get("DOCKER_PATH", "").replace(" ", "").split(":") if p
-        ),
         compact_at=int(os.environ.get("AUTO_COMPACT_TOKENS") or 150_000),
         cache_ttl=cache_ttl,
         api_key=bool(os.environ.get("ANTHROPIC_API_KEY")),
@@ -133,5 +112,4 @@ def load(workdir: Path) -> Config:
         limit_reserve=os.environ.get("LIMIT_RESERVE", "true").lower() in ("1", "true", "yes"),
         topic_titles=os.environ.get("TOPIC_TITLES", "true").lower() in ("1", "true", "yes"),
         live_usage=max(float(os.environ.get("LIVE_USAGE_MINUTES") or 5), 0) * 60,
-        docker_exclude=frozenset(x for x in os.environ.get("DOCKER_EXCLUDE", "").replace(" ", "").split(",") if x),
     )

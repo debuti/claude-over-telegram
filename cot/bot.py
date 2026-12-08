@@ -493,8 +493,9 @@ class Bot:
 
     def _runner(self, cwd: Path) -> dict:
         """How the conversation's Claude starts: in its container, or on the host for excluded folders."""
-        if self.cfg.docker and cwd.name not in self.cfg.docker_exclude:
-            cpus, memory = self.cfg.docker_limits.get(cwd.name, (self.cfg.docker_cpus, self.cfg.docker_memory))
+        folder = self.cfg.projects.folder(cwd.name)
+        if self.cfg.docker and folder.sandbox:
+            cpus, memory = folder.cpus, folder.memory
             kind = self.folder_images.get(cwd.name, "basic")
             if kind == "android":  # the emulator and Gradle side by side
                 cpus = max(cpus, self.cfg.docker_android[0], key=float)
@@ -504,13 +505,18 @@ class Bot:
             env["COT_IMAGE"] = self.images.get(kind) or self.images["basic"]
             if kind == "android":
                 env["COT_KVM"] = "1"  # the emulator, at a usable speed
-            mounts = self.cfg.docker_mounts.get("*", []) + self.cfg.docker_mounts.get(cwd.name, [])
-            if mounts:
-                env["COT_MOUNTS"] = "\n".join(mounts)
-            if self.cfg.docker_path:
-                env["COT_PATH"] = self.cfg.docker_path
+            if folder.mounts:
+                env["COT_MOUNTS"] = "\n".join(folder.mounts)
+            if folder.path:
+                env["COT_PATH"] = folder.path
+            # The wrapper hands these on by name (docker exec -e NAME): their values stay off
+            # command lines, and a change applies on Claude's next start, container kept.
+            if folder.env:
+                env |= folder.env
+                env["COT_ENV"] = "\n".join(folder.env)
             return {"cli_path": self.cli_path, "cli_env": {**env, **self._cli_settings()}, "sandbox_bash": False}
-        return {"cli_path": self.cfg.cli_path, "cli_env": self._cli_settings(), "sandbox_bash": self.cfg.sandbox_bash}
+        env = {**folder.env, **self._cli_settings()}
+        return {"cli_path": self.cfg.cli_path, "cli_env": env, "sandbox_bash": self.cfg.sandbox_bash}
 
     def _cli_settings(self) -> dict[str, str]:
         """Settings the bot shares with the CLI, so both act on the same numbers."""
@@ -1948,7 +1954,7 @@ class Bot:
         await self._release(key)
 
     def _dockered(self, cwd: Path) -> bool:
-        return bool(self.cfg.docker and self.images and cwd.name not in self.cfg.docker_exclude)
+        return bool(self.cfg.docker and self.images and self.cfg.projects.folder(cwd.name).sandbox)
 
     async def _image_picker(self, key: Key, prompt: str) -> None:
         current = self.folder_images.get(Path(self._state(key).cwd).name, "basic")

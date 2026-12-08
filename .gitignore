@@ -5,3 +5,4 @@ state/
 *.log
 *.pyc
 .ruff_cache/
+projects.toml

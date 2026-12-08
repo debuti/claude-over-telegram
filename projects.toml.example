@@ -1,0 +1,24 @@
+# What each project folder's containers get (copy to projects.toml). Edits apply to each
+# folder's next Claude start, without restarting the bot.
+
+# Every folder.
+[defaults]
+cpus = 2
+memory = "4g"
+# Host paths seen at the same path, read-only unless :rw.
+mounts = ["~/.config/.wrangler:rw"]
+# Directories first on PATH.
+path = []
+# Environment variables, by name only: the values are in SECRETS_FILE
+# (~/.config/cot/secrets.env, NAME=value lines, chmod 600).
+env = ["CLOUDFLARE_API_TOKEN"]
+
+# One folder (first level of the workdir): its limits replace the defaults, its lists add to them.
+[projects."my-app"]
+cpus = 4
+memory = "8g"
+env = ["CLAUDE_CODE_OAUTH_TOKEN"]
+
+# Runs on the host, outside Docker (the workdir's own name is the General chat).
+[projects."watcher"]
+sandbox = false

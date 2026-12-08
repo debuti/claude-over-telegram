@@ -126,6 +126,10 @@ while IFS= read -r name; do
             exec_args+=(-e "$name") ;;
     esac
 done < <(compgen -e)
+# The folder's variables from projects.toml, values taken from our environment by name.
+while IFS= read -r name; do
+    [[ -z "$name" ]] || exec_args+=(-e "$name")
+done <<< "${COT_ENV:-}"
 
 exec 9>&-  # the lock is for the setup, not for Claude's lifetime
 exec docker "${exec_args[@]}" "$COT_NAME" claude "$@"

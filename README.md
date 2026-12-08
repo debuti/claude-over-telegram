@@ -98,7 +98,8 @@ recommended one: it starts on boot and restarts after a crash.
 
 ## Configuration
 
-All settings live in `.env` next to the code (see `.env.example`):
+Global settings live in `.env` next to the code (see `.env.example`); what each
+project folder's containers get, in [`projects.toml`](#per-project-settings-projectstoml):
 
 | Variable           | Default    | What it does                                                    |
 |--------------------|------------|-----------------------------------------------------------------|
@@ -116,16 +117,34 @@ All settings live in `.env` next to the code (see `.env.example`):
 | `EUR_PER_USD`      | `0.87` | Exchange rate for the costs shown in euros (the CLI reports dollars; on a subscription they are what the API would have charged) |
 | `CACHE_ALARMS`     | `30,15,10,5,2,1` | Minutes before a conversation's prompt cache expires at which the bot warns in it (with what the next message will cost once it's gone); `off` turns them off. Each alarm deletes the one before and is sent anew, so each one notifies; the last goes once the conversation is used again. When the cache does expire, a message says so, with the plan usage. None are sent (nor keep-alives) while a 5-hour or weekly limit stops Claude |
 | `SANDBOX_DOCKER`   | `true`     | Run each conversation's Claude in its own container (see [Confinement](#confinement)) |
-| `DOCKER_CPUS`      | `2`        | CPUs each container may use                                     |
-| `DOCKER_MEMORY`    | `4g`       | Memory each container may use                                   |
-| `DOCKER_LIMITS`    | (empty)    | Per-folder limits, `folder=cpus[:memory],…` (e.g. `web=4:6g`); applied to running containers too |
 | `DOCKER_ANDROID_LIMITS` | `4:8g` | At least these `cpus:memory` for folders on the Android image (/image), for the emulator |
-| `DOCKER_MOUNTS`    | (empty)    | Extra host paths containers see, read-only unless `:rw`: `folder=path[+path],…`, `*` for every folder (e.g. `*=~/tools+~/shared:rw,web=~/workspace`); containers are recreated to add them once nothing runs in them |
-| `DOCKER_PATH`      | (empty)    | Directories put first on the containers' PATH, `:`-separated (e.g. `~/tools/go/bin`; the image already has Node, Python, a JDK (Temurin 21), Rust (with the wasm and Android targets), wasm-bindgen, uv, ffmpeg and the Android SDK with its NDK) |
-| `DOCKER_EXCLUDE`   | (empty)    | Comma-separated folders whose conversations run on the host, outside Docker; the workdir's own name puts the General chat (which works in the workdir) there |
 | `SANDBOX_BASH`     | `false`    | Without Docker: confine Bash writes to the workdir too          |
 | `CLAUDE_CLI_PATH`  | (bundled)  | Use this `claude` binary instead of the one bundled with the SDK |
 | `STATE_DIR`        | `./state`  | Where sessions, lock, pid and log files live                    |
+| `PROJECTS_FILE`    | `./projects.toml` | Per-folder settings (below)                              |
+| `SECRETS_FILE`     | `~/.config/cot/secrets.env` | Values of the variables `projects.toml` hands to containers |
+
+### Per-project settings (`projects.toml`)
+
+Limits, extra mounts, PATH and environment variables of each folder's containers
+(see `projects.toml.example`). `[defaults]` applies to every folder; each
+`[projects."<folder>"]` changes the limits and adds its own lists to the defaults'.
+Edits apply to each folder's next Claude start, without restarting the bot (a file
+that doesn't parse is logged and the last good one kept).
+
+| Key       | Default | What it does |
+|-----------|---------|--------------|
+| `cpus`, `memory` | `2`, `"4g"` | Container limits; applied to running containers too |
+| `mounts`  | `[]` | Extra host paths it sees at the same path, read-only unless `:rw` (e.g. `"~/.config/.wrangler:rw"`); containers are recreated to add them once nothing runs in them |
+| `path`    | `[]` | Directories put first on its PATH (the image already has Node, Python, a JDK (Temurin 21), Rust (with the wasm and Android targets), wasm-bindgen, uv, ffmpeg and the Android SDK with its NDK) |
+| `env`     | `[]` | Names of environment variables Claude and its commands get; their values come from `SECRETS_FILE` (`NAME=value` lines, `chmod 600`), so `projects.toml` holds no secret. A changed value applies on Claude's next start, the container kept |
+| `sandbox` | `true` | `false`: its conversations run on the host, outside Docker (they still get `env`); the workdir's own name is the General chat's |
+
+A Claude can read its own variables, and so can anything it runs: `env` gathers
+each secret in one place and says who gets it, it doesn't hide it from them.
+A `.env` from before 2.75 with `DOCKER_LIMITS`, `DOCKER_MOUNTS`, `DOCKER_PATH`,
+`DOCKER_EXCLUDE`, `DOCKER_CPUS` or `DOCKER_MEMORY` gets its `projects.toml`
+written from them on the first start; from then on they don't count.
 
 The **workdir** is given on the command line, not in `.env`: it is the folder
 Claude works in and may write to. Point it at your folder of projects to use
@@ -471,7 +490,7 @@ container sees only:
   conversations. What Claude installs there (`npm i -g`, `~/.local/bin`, which
   is on its PATH), tool settings and caches outlive the container. System
   packages (`apt`) don't: it isn't root; those go in the Dockerfile;
-- the paths in `DOCKER_MOUNTS`, at the same path. Credentials you want every
+- the paths in `mounts` (`projects.toml`), at the same path. Credentials you want every
   conversation to use go there, once, from your own home: they show up inside
   each folder's home (e.g. `*=~/.config/.wrangler:rw` to deploy to Cloudflare;
   `:rw` because wrangler refreshes its token). Same hole as above.
@@ -490,7 +509,7 @@ of checking on them over and over (each check re-sends the whole conversation).
 which is which (topics created or renamed before 2.2 show their folder instead).
 Claude's commands, and whatever they start, run at a lower CPU priority than
 Claude itself (`nice 10`), so a container busy with tests still answers.
-Each is capped at `DOCKER_CPUS` and `DOCKER_MEMORY`, so a runaway test suite can't
+Each is capped at its `cpus` and `memory`, so a runaway test suite can't
 make the machine (and the bot) unresponsive. It shares the host network, so dev
 servers and local services are reachable as usual, but it has no Docker socket:
 it can't start containers of its own. The image (`docker/Dockerfile`) is based
