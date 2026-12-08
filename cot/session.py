@@ -49,6 +49,8 @@ DOCKER_SECTION = "## In a Docker container"
 # Every API call re-reads the start of the context, so leave out what can't be used from Telegram:
 # the account's claude.ai connectors and the skills for a desktop, browser or terminal UI.
 CLI_SETTINGS = {
+    # Past conversations stay two years (not 30 days): agents look back at them with search_history.
+    "cleanupPeriodDays": 730,
     "disableClaudeAiConnectors": True,
     "skillOverrides": {
         name: "off"
@@ -257,12 +259,17 @@ class Session:
             max_buffer_size=64 * 1024 * 1024,
             mcp_servers={
                 tg_tools.SERVER: tg_tools.make_server(
-                    self.out, Path(self.state.cwd), agents=self.agents, alarm=self.alarm
+                    self.out,
+                    Path(self.state.cwd),
+                    agents=self.agents,
+                    alarm=self.alarm,
+                    session=lambda: self.state.session_id,
                 )
             },
             # send_to_agents and set_alarm are allowed here because they ask by themselves: permission
             # modes that approve on their own must not let an agent write to the others or wake unseen.
-            allowed_tools=[tg_tools.SEND_FILE, tg_tools.LIST_AGENTS, tg_tools.SEND_TO_AGENTS, tg_tools.SET_ALARM],
+            allowed_tools=[tg_tools.SEND_FILE, tg_tools.LIST_AGENTS, tg_tools.SEND_TO_AGENTS, tg_tools.SET_ALARM,
+                           tg_tools.SEARCH_HISTORY, tg_tools.READ_HISTORY],
             system_prompt={"type": "preset", "preset": "claude_code", "append": self._append_prompt()},
             settings=json.dumps(CLI_SETTINGS),
             cli_path=self._cli_path,

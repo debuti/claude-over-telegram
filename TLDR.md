@@ -4,7 +4,7 @@ claude-over-telegram: a Telegram bot to talk to Claude Code from the phone. Each
 - cot/session.py: one Claude Code session per topic, and what it streams back
 - cot/output.py, render.py: turn Claude's replies and tool activity into Telegram messages
 - cot/costguard.py, usage.py, usagehist.py, triage.py: cache cost warnings, plan usage (kept live in General while Claude sleeps, and its charts with /usagechart: week by week, or the 5-hour session, coloured asterisks marking the heavy bursts and which conversation spent them) and its reserve, and a small model that picks where a message to a cold conversation goes
-- cot/tg_tools.py, permissions.py, uploads.py: what Claude gets from the bot (send_file, agents, alarms), permission buttons, files you send
+- cot/tg_tools.py, permissions.py, uploads.py: what Claude gets from the bot (send_file, agents, alarms, searching its folder's past conversations), permission buttons, files you send
 - cot/jail.py: keeps Claude's writes inside the workdir
 - cot/container.py, server.py: the per-project containers (basic image, or the Android one with SDK, emulator, KVM and higher limits, picked per folder with /image) and the machine's load
 - cot/history.py, store.py, titles.py: past conversations, saved state, topic names

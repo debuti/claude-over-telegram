@@ -305,6 +305,17 @@ message. The Bot API caps downloads at 20 MB.
 Claude can send you files too (images show inline), through a `send_file`
 tool the bot gives it. Just ask: "send me the build log".
 
+## Past conversations
+
+Claude can look back at the folder's past conversations when it lacks the
+context of something done or agreed before, through `search_history` (messages
+holding some words) and `read_history` (a conversation from a message on) tools
+the bot gives it. They read only what you and Claude wrote, not tool output, and
+only that folder's conversations; the current one counts too, so what compaction
+summed up can be read again in full. The bot keeps conversations two years
+(`cleanupPeriodDays`), not Claude Code's default 30 days; set it in your own
+`~/.claude/settings.json` too, or `claude` run by hand still trims them at 30.
+
 ## Agents writing to each other
 
 A conversation that finds something other projects' agents should do can write

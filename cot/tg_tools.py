@@ -1,5 +1,6 @@
 """Tools Claude gets for talking back through Telegram (an in-process MCP server)."""
 
+import asyncio
 import logging
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
@@ -8,6 +9,7 @@ from typing import Any
 
 from claude_agent_sdk import create_sdk_mcp_server, tool
 
+from . import history
 from .output import TelegramOutput
 
 log = logging.getLogger(__name__)
@@ -17,6 +19,8 @@ SEND_FILE = f"mcp__{SERVER}__send_file"
 LIST_AGENTS = f"mcp__{SERVER}__list_agents"
 SEND_TO_AGENTS = f"mcp__{SERVER}__send_to_agents"
 SET_ALARM = f"mcp__{SERVER}__set_alarm"
+SEARCH_HISTORY = f"mcp__{SERVER}__search_history"
+READ_HISTORY = f"mcp__{SERVER}__read_history"
 ALARM_MAX_MINUTES = 31 * 24 * 60  # a month
 # A recurring alarm: how often it may ring, at most and at least, and how many times.
 ALARM_EVERY_MIN, ALARM_EVERY_MAX = 15, 31 * 24 * 60
@@ -110,6 +114,7 @@ def make_server(
     cwd: Path,
     agents: Agents | None = None,
     alarm: Alarm | None = None,
+    session: Callable[[], str | None] = lambda: None,
 ):
     @tool(
         "send_file",
@@ -182,7 +187,33 @@ def make_server(
         except (ValueError, TypeError) as e:
             return _result(str(e), error=True)
 
+    @tool(
+        "search_history",
+        "Search this project's past conversations with the user (this one before it was compacted, too) "
+        "for messages holding all the given words, case aside; only what the user and you wrote, not tool "
+        "output. Use it when you lack the context of something done or agreed before, before asking the "
+        "user. Each hit shows the conversation id and message number to read around it with read_history.",
+        {"type": "object", "properties": {"words": {"type": "string"}}, "required": ["words"]},
+    )
+    async def search_history(args: dict[str, Any]) -> dict[str, Any]:
+        return _result(await asyncio.to_thread(history.search, str(cwd), str(args["words"]), session()))
+
+    @tool(
+        "read_history",
+        "Read one of this project's past conversations (its id or a prefix of it, as search_history shows), "
+        "from message number start on, a few thousand words at a time.",
+        {
+            "type": "object",
+            "properties": {"conversation": {"type": "string"}, "start": {"type": "integer", "minimum": 1}},
+            "required": ["conversation"],
+        },
+    )
+    async def read_history(args: dict[str, Any]) -> dict[str, Any]:
+        start = int(args.get("start") or 1)
+        return _result(await asyncio.to_thread(history.read, str(cwd), str(args["conversation"]), start))
+
     tools = [send_file, list_agents, send_to_agents] if agents else [send_file]
+    tools += [search_history, read_history]
     if alarm:
         tools.append(set_alarm)
     return create_sdk_mcp_server(SERVER, tools=tools)
