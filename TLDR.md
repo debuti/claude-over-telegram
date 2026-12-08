@@ -9,5 +9,5 @@ claude-over-telegram: a Telegram bot to talk to Claude Code from the phone. Each
 - cot/container.py, server.py: the per-project containers (basic image, or the Android one with SDK, emulator, KVM and higher limits, picked per folder with /image) and the machine's load
 - cot/projects.py: projects.toml, what each folder's containers get (limits, mounts, PATH, environment variables, their values in a secrets file)
 - cot/history.py, store.py, titles.py: past conversations, saved state, topic names
-- appd/: a host daemon, apart from the bot, through which each agent deploys its project's app (its compose file, checked first) as containers next to its own, with the `app` command
+- appd/: a host daemon, apart from the bot, through which each agent deploys its project's app (its compose file, checked first) as containers next to its own, with the `app` command, with the variables projects.toml gives it
 - claude-for-inner-agents.md: what every agent is told about the bot

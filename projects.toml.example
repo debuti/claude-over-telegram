@@ -17,7 +17,9 @@ env = ["CLOUDFLARE_API_TOKEN"]
 [projects."my-app"]
 cpus = 4
 memory = "8g"
-env = ["CLAUDE_CODE_OAUTH_TOKEN"]
+env = ["GITHUB_TOKEN"]
+# For the app appd deploys from its compose file, every service.
+app_env = ["CLAUDE_CODE_OAUTH_TOKEN"]
 
 # Runs on the host, outside Docker (the workdir's own name is the General chat).
 [projects."watcher"]

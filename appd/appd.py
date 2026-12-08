@@ -21,6 +21,12 @@ Host paths an app may also bind-mount (a media library, say) are the user's call
 ~/.config/appd/mounts, out of the agents' reach: one "PROJECT PATH" per line (# comments).
 A bigger share for a project, also the user's call, in ~/.config/appd/limits: one
 "PROJECT CPUS MEMORY" per line (e.g. "crypto-sweep 2 3g").
+
+Environment variables every service of a project gets: the `app_env` names of its
+[projects."<folder>"] (and of [defaults]) in the bot's projects.toml (APPD_PROJECTS, default
+next to this folder), their values from the bot's secrets file (APPD_SECRETS, default
+~/.config/cot/secrets.env). Written to a file in appd's state, out of the project's folder,
+and added last to each service's env_file, so it wins over the project's own .env.
 """
 
 from __future__ import annotations
@@ -35,6 +41,7 @@ import subprocess
 import sys
 import threading
 import time
+import tomllib
 from pathlib import Path
 
 COMPOSE_FILES = ("compose.yaml", "compose.yml", "docker-compose.yaml", "docker-compose.yml")
@@ -92,6 +99,36 @@ def extra_mounts(name: str, file: Path) -> list[Path]:
         if len(parts) == 2 and parts[0] == name:
             paths.append(Path(os.path.realpath(parts[1].strip())))
     return paths
+
+
+def app_env(name: str, projects: Path, secrets: Path) -> dict[str, str]:
+    """The variables projects.toml gives project `name`'s app, with their values; Refused if
+    one has no value or the file can't be read (a deploy without them would half-work)."""
+    try:
+        data = tomllib.loads(projects.read_text())
+    except FileNotFoundError:
+        return {}
+    except (OSError, tomllib.TOMLDecodeError) as e:
+        raise Refused(f"can't read {projects}: {e}") from None
+    names = list(dict.fromkeys(data.get("defaults", {}).get("app_env", [])
+                               + data.get("projects", {}).get(name, {}).get("app_env", [])))
+    if not names:
+        return {}
+    values = {}
+    try:
+        lines = secrets.read_text().splitlines()
+    except OSError as e:
+        raise Refused(f"can't read {secrets}: {e}") from None
+    for line in lines:
+        key, eq, value = line.strip().removeprefix("export ").partition("=")
+        if eq and not key.startswith("#"):
+            value = value.strip()
+            if len(value) > 1 and value[0] == value[-1] and value[0] in "'\"":
+                value = value[1:-1]
+            values[key.strip()] = value
+    if missing := [n for n in names if n not in values]:
+        raise Refused(f"{', '.join(missing)} (app_env) not in {secrets}")
+    return {n: values[n] for n in names}
 
 
 def project_limits(name: str, file: Path, cpus: float, memory: int) -> tuple[float, int]:
@@ -231,9 +268,22 @@ class Project:
         self.daemon, self.name, self.path = daemon, name, path
         self.compose_name = "app-" + re.sub(r"[^a-z0-9_-]", "-", name.lower())
         self.deployed = daemon.state / f"{self.compose_name}.json"
+        self.env_file = daemon.state / f"{self.compose_name}.env"
         self.lock = threading.Lock()
         self.dir = daemon.run / name
         self.server: socketserver.ThreadingUnixStreamServer | None = None
+
+    def write_env(self, env: dict[str, str]) -> None:
+        """The app's variables, in a file only we can read; none, no file."""
+        if not env:
+            self.env_file.unlink(missing_ok=True)
+            return
+        tmp = self.env_file.with_name(self.env_file.name + ".new")
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, "w") as f:
+            # Single quotes: Compose takes the value as it is, a "$" in it included.
+            f.writelines(f"{k}='{v}'\n" if "'" not in v else f"{k}={v}\n" for k, v in env.items())
+        tmp.replace(self.env_file)
 
     def extra(self) -> list[Path]:
         return extra_mounts(self.name, self.daemon.mounts_file)
@@ -335,6 +385,9 @@ class Project:
             cpus, memory = project_limits(self.name, self.daemon.limits_file, self.daemon.max_cpus,
                                           self.daemon.max_memory)
             notes = check(cfg, self.path.resolve(), cpus, memory, self.extra())
+            env = app_env(self.name, self.daemon.projects_file, self.daemon.secrets_file)
+            if env:
+                notes.append("variables " + ", ".join(env))
         except Refused as e:
             out(f"refused: {e}\n")
             return 1
@@ -343,6 +396,10 @@ class Project:
             return 0
         harden(cfg)
         cfg["name"] = self.compose_name
+        self.write_env(env)
+        if env:
+            for svc in cfg["services"].values():
+                svc["env_file"] = [*svc.get("env_file", []), {"path": str(self.env_file), "required": True}]
         tmp = self.deployed.with_suffix(".new")
         tmp.write_text(json.dumps(cfg, indent=1))  # Compose's output keeps "$" escaped as "$$"
         tmp.replace(self.deployed)
@@ -412,6 +469,9 @@ class Appd:
         config = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config")
         self.mounts_file = config / "appd" / "mounts"
         self.limits_file = config / "appd" / "limits"
+        here = Path(__file__).resolve().parent
+        self.projects_file = Path(os.environ.get("APPD_PROJECTS") or here.parent / "projects.toml").expanduser()
+        self.secrets_file = Path(os.environ.get("APPD_SECRETS") or config / "cot" / "secrets.env").expanduser()
 
     def scan(self) -> None:
         names = {p.name for p in self.root.iterdir()

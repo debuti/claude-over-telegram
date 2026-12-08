@@ -109,3 +109,15 @@ def test_exec_needs_a_service_and_a_command(tmp_path):
     assert p.run("exec", ["-p", "id"], lines.append) == 2
     assert p.run("exec", ["web"], lines.append) == 2
     assert p.run("exec", ["web", "id"], lines.append) == 1 and "isn't deployed" in lines[-1]
+
+
+def test_app_env_takes_its_names_from_projects_toml_and_values_from_secrets(tmp_path):
+    projects, secrets = tmp_path / "projects.toml", tmp_path / "secrets.env"
+    projects.write_text('[defaults]\napp_env = ["A"]\n[projects.x]\napp_env = ["B"]\nenv = ["C"]\n')
+    secrets.write_text("A=1\nexport B='two words'\n# B=no\nC=3\n")
+    assert appd.app_env("x", projects, secrets) == {"A": "1", "B": "two words"}
+    assert appd.app_env("y", projects, secrets) == {"A": "1"}
+    assert appd.app_env("x", tmp_path / "none.toml", secrets) == {}
+    secrets.write_text("A=1\n")
+    with pytest.raises(appd.Refused, match="B"):
+        appd.app_env("x", projects, secrets)

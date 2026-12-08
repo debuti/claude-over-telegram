@@ -54,7 +54,7 @@ def parse(text: str) -> Spec:
         data = tomllib.loads(text)
     except tomllib.TOMLDecodeError as e:
         raise ValueError(str(e)) from None
-    keys = {"cpus", "memory", "sandbox", "mounts", "path", "env"}
+    keys = {"cpus", "memory", "sandbox", "mounts", "path", "env", "app_env"}  # app_env: appd's
     sections = {"defaults": data.get("defaults", {})} | {
         f"projects.{k}": v for k, v in data.get("projects", {}).items()
     }
@@ -63,10 +63,10 @@ def parse(text: str) -> Spec:
             raise ValueError(f"[{where}] must be a table")
         if unknown := set(s) - keys:
             raise ValueError(f"[{where}]: unknown {', '.join(sorted(unknown))}")
-        for k in ("mounts", "path", "env"):
+        for k in ("mounts", "path", "env", "app_env"):
             if not isinstance(s.get(k, []), list) or not all(isinstance(x, str) for x in s.get(k, [])):
                 raise ValueError(f"[{where}] {k} must be a list of strings")
-        for name in s.get("env", []):
+        for name in s.get("env", []) + s.get("app_env", []):
             if not NAME.fullmatch(name) or name in RESERVED or name.startswith("COT_"):
                 raise ValueError(f"[{where}] env: {name!r} can't be passed to a container")
     if unknown := set(data) - {"defaults", "projects"}:

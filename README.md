@@ -137,6 +137,7 @@ that doesn't parse is logged and the last good one kept).
 | `cpus`, `memory` | `2`, `"4g"` | Container limits; applied to running containers too |
 | `mounts`  | `[]` | Extra host paths it sees at the same path, read-only unless `:rw` (e.g. `"~/.config/.wrangler:rw"`); containers are recreated to add them once nothing runs in them |
 | `path`    | `[]` | Directories put first on its PATH (the image already has Node, Python, a JDK (Temurin 21), Rust (with the wasm and Android targets), wasm-bindgen, uv, ffmpeg and the Android SDK with its NDK) |
+| `app_env` | `[]` | The same for the app appd deploys (see [appd](#apps-next-to-their-agents-appd)) |
 | `env`     | `[]` | Names of environment variables Claude and its commands get; their values come from `SECRETS_FILE` (`NAME=value` lines, `chmod 600`), so `projects.toml` holds no secret. A changed value applies on Claude's next start, the container kept |
 | `sandbox` | `true` | `false`: its conversations run on the host, outside Docker (they still get `env`); the workdir's own name is the General chat's |
 
@@ -466,6 +467,13 @@ resolves it must pass a check, or nothing runs:
   give it in `~/.config/appd/limits` as `PROJECT CPUS MEMORY` lines (e.g.
   `crypto-sweep 2 3g`). Services under a
   `profiles:` are checked but neither counted nor deployed.
+
+Variables an app needs that you'd rather keep out of its folder (a token shared by
+several projects, say) go in `projects.toml` as `app_env = ["NAME", …]` under the
+project (or `[defaults]`), their values in the same secrets file as the agents'
+(`APPD_PROJECTS`, `APPD_SECRETS` point elsewhere). appd writes them to a file of its
+own and adds it last to each service's `env_file`, so they win over the project's
+`.env`; a name without a value refuses the deploy.
 
 What runs is that checked copy, with `no-new-privileges` and a pids limit added. The
 network is free (the host's, as for the agents). Agent containers also get
