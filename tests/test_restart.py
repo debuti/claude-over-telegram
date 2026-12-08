@@ -152,6 +152,7 @@ async def test_it_goes_first_to_the_conversation_working_on_the_bot(announcer, t
 
 def test_asked_to_restart_once_idle_it_waits_for_no_claude_working(tmp_path):
     import asyncio
+    import time
     from types import SimpleNamespace
 
     from cot.bot import RESTART_IDLE_FILE, Bot
@@ -164,9 +165,15 @@ def test_asked_to_restart_once_idle_it_waits_for_no_claude_working(tmp_path):
     b._all_asleep = lambda: False
     working = SimpleNamespace(pending=True, waiting=False)
     b.sessions = {(1, 2): working}
+    state = SimpleNamespace(last_api_at=0.0, last_active=0.0)
+    b.store = SimpleNamespace(items=lambda: [((1, 2), state)])
     (tmp_path / RESTART_IDLE_FILE).touch()
     asyncio.run(b._restart_if_outdated())
     assert not stopped
     working.pending = False
+    state.last_active = time.time() - 60  # its turn just ended: the user is likely to answer
+    asyncio.run(b._restart_if_outdated())
+    assert not stopped
+    state.last_active = time.time() - 11 * 60
     asyncio.run(b._restart_if_outdated())
     assert stopped and b._restarting and not (tmp_path / RESTART_IDLE_FILE).exists()

@@ -89,7 +89,7 @@ COMMANDS = [
     ("usagechart", "weekly limits week by week, as a chart (/usagechart session: the 5-hour one)"),
     ("login", "renew Claude's login from here"),
     ("server", "load of the machine the bot runs on"),
-    ("restart", "restart the bot (takes up a git pull); /restart idle: once no Claude is working"),
+    ("restart", "restart the bot (takes up a git pull); /restart idle: once no Claude is working or talked to"),
 ]
 
 # Marks General's name: the conversation of the whole workdir, not of one project.
@@ -145,6 +145,8 @@ RESERVE_NAMES = {"session": "5-hour", "weekly_all": "weekly"}
 RESTART_FILE = "restarted"  # in the state dir: the topic a /restart came from, told when the bot is back
 # In the state dir: restart as soon as no Claude is working (/restart idle; or touched by hand, to deploy).
 RESTART_IDLE_FILE = "restart-when-idle"
+# ...and only once no conversation has been used for this long, or it cuts a chat between two turns.
+RESTART_QUIET = 10 * 60
 VERSION_NOTICE_TRIES = 3  # conversations to try the "new version" notice in
 
 # What goes to Claude, ahead of any waiting messages, to carry on with a turn a lost login cut short.
@@ -1539,6 +1541,11 @@ class Bot:
         now = time.time()
         return all(costguard.cache_left(now, state.last_api_at, self.ttl) <= 0 for _, state in self.store.items())
 
+    def _quiet(self) -> bool:
+        """No conversation used in the last RESTART_QUIET: between two turns of a chat isn't idle."""
+        now = time.time()
+        return all(now - max(s.last_api_at, s.last_active) >= RESTART_QUIET for _, s in self.store.items())
+
     def _none_working(self) -> bool:
         """No Claude in the middle of a turn nor asking the user: a restart cuts nothing short."""
         if self.login and self.login.waiting:
@@ -1549,9 +1556,9 @@ class Bot:
         """Takes up a new version as soon as everything sleeps, rather than at the daily restart;
         asked for (RESTART_IDLE_FILE: /restart idle, or a deploy), as soon as no Claude is working."""
         idle_file = self.cfg.state_dir / RESTART_IDLE_FILE
-        if not self._restarting and idle_file.exists() and self._none_working():
+        if not self._restarting and idle_file.exists() and self._none_working() and self._quiet():
             idle_file.unlink(missing_ok=True)
-            log.info("restart asked for once idle: no Claude is working now")
+            log.info("restart asked for once idle: no Claude working nor talked to for %d min", RESTART_QUIET // 60)
             self._restarting = True
             self.app.stop_running()
             return

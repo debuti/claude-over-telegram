@@ -186,7 +186,7 @@ Day-to-day commands:
 ```sh
 systemctl --user status claude-over-telegram
 systemctl --user restart claude-over-telegram    # e.g. after git pull (or /restart from Telegram)
-touch state/restart-when-idle                     # restart once no Claude is working (/restart idle)
+touch state/restart-when-idle                     # restart once no Claude is working nor used for 10 min (/restart idle)
 journalctl --user -u claude-over-telegram -f      # log
 ```
 
@@ -251,7 +251,7 @@ turns it off.
 | `/new`     | Start a fresh conversation                           |
 | `/sleep`   | Done for now: no cache warnings, keep-alives, alarms |
 | `/wake`    | Ring the next alarm now, with the messages waiting for it |
-| `/restart` | Restart the bot (e.g. after a `git pull`); while Claude works, `/restart idle` waits until none does, `/restart now` doesn't |
+| `/restart` | Restart the bot (e.g. after a `git pull`); while Claude works, `/restart idle` waits until none does and none has been used for 10 minutes, `/restart now` doesn't |
 | `/alarm`   | `/alarm 09:00 daily <text>`: tell Claude something later, once or again and again |
 | `/alarms`  | The alarms set here, to cancel them                  |
 | `/list`    | Recent conversations in this folder, to resume       |
