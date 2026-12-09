@@ -132,7 +132,7 @@ WAKEUP_RECURRING = (
 # Keep-alives for an alarm keep the cache this long past it: the alarm loop looks every 15 s.
 WAKEUP_SLACK = 2 * 60
 USAGE_FRESH = 30  # seconds a plan-usage reading still does for /usage
-WAKEUPS_MAX = 3  # asked for by Claude or set at once, per conversation
+WAKEUPS_MAX = 30  # asked for by Claude or set at once, per conversation
 USER_ALARMS_MAX = 10  # set with /alarm, per conversation
 # An alarm the user set with /alarm, ringing.
 USER_ALARM = "[From the Telegram bot: an alarm the user set with /alarm rang{repeat}. They wrote:]\n\n{reason}"

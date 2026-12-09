@@ -375,7 +375,7 @@ nothing rings and Claude isn't told (so it costs no turn). The time counts from
 when Claude asked, so one approved late rings at once. When it rings the topic
 shows `⏰ Alarm` and Claude gets a message with its reason, past the wake warning
 (you already approved waking it) but not past a plan limit. Alarms survive
-restarts; a topic moved to another folder since isn't woken. At most 3 per
+restarts; a topic moved to another folder since isn't woken. At most 30 per
 conversation, asked for or set.
 
 An alarm can also recur: after its first ring, again every so often (15 min to a month,

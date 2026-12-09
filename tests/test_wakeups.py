@@ -6,7 +6,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from cot.bot import Bot
+from cot.bot import WAKEUPS_MAX, Bot
 from cot.store import ConvState, Store
 
 ME = (1, 10)
@@ -109,7 +109,7 @@ def test_a_request_the_user_cant_see_sets_nothing(bot):
 
 
 def test_only_a_few_at_once(bot):
-    for _ in range(3):
+    for _ in range(WAKEUPS_MAX):
         ask(bot)
     with pytest.raises(ValueError):
         ask(bot)
