@@ -514,9 +514,11 @@ class Bot:
             if folder.env:
                 env |= folder.env
                 env["COT_ENV"] = "\n".join(folder.env)
-            return {"cli_path": self.cli_path, "cli_env": {**env, **self._cli_settings()}, "sandbox_bash": False}
+            return {"cli_path": self.cli_path, "cli_env": {**env, **self._cli_settings()}, "sandbox_bash": False,
+                    "connectors": folder.connectors}
         env = {**folder.env, **self._cli_settings()}
-        return {"cli_path": self.cfg.cli_path, "cli_env": env, "sandbox_bash": self.cfg.sandbox_bash}
+        return {"cli_path": self.cfg.cli_path, "cli_env": env, "sandbox_bash": self.cfg.sandbox_bash,
+                "connectors": folder.connectors}
 
     def _cli_settings(self) -> dict[str, str]:
         """Settings the bot shares with the CLI, so both act on the same numbers."""

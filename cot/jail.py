@@ -60,3 +60,33 @@ def make_hook(jail: Path) -> HookMatcher:
         }
 
     return HookMatcher(matcher="|".join(PATH_FIELDS), hooks=[check])
+
+
+# Tools of a claude.ai connector are named mcp__claude_ai_<name, non-alphanumerics as _>__<tool>.
+CONNECTOR_PREFIX = "mcp__claude_ai_"
+
+
+def connector_tool_prefix(name: str) -> str:
+    return CONNECTOR_PREFIX + re.sub(r"[^A-Za-z0-9_-]", "_", name) + "__"
+
+
+def make_connector_hook(allowed: tuple[str, ...]) -> HookMatcher:
+    """Denies the tools of every claude.ai connector but the allowed ones (by name, "Google Calendar").
+
+    The CLI turns connectors on or off all at once: with any allowed, the account's others load too.
+    """
+    prefixes = tuple(connector_tool_prefix(n) for n in allowed)
+
+    async def check(input_data: dict[str, Any], tool_use_id: str | None, context: Any) -> dict[str, Any]:
+        tool = input_data.get("tool_name", "")
+        if not tool.startswith(CONNECTOR_PREFIX) or tool.startswith(prefixes):
+            return {}
+        return {
+            "hookSpecificOutput": {
+                "hookEventName": "PreToolUse",
+                "permissionDecision": "deny",
+                "permissionDecisionReason": "This claude.ai connector isn't enabled for this folder (projects.toml).",
+            }
+        }
+
+    return HookMatcher(matcher=CONNECTOR_PREFIX + ".*", hooks=[check])

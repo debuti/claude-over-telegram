@@ -33,7 +33,7 @@ from claude_agent_sdk import (
 
 from . import container, costguard, permissions, tg_tools
 from .config import REPO_DIR
-from .jail import make_hook
+from .jail import make_connector_hook, make_hook
 from .output import TelegramOutput
 from .store import ConvState
 
@@ -51,6 +51,7 @@ DOCKER_SECTION = "## In a Docker container"
 CLI_SETTINGS = {
     # Past conversations stay two years (not 30 days): agents look back at them with search_history.
     "cleanupPeriodDays": 730,
+    # Off unless projects.toml gives the folder some (connectors = [...]).
     "disableClaudeAiConnectors": True,
     "skillOverrides": {
         name: "off"
@@ -164,6 +165,7 @@ class Session:
         cli_path: str | None,
         cli_env: dict[str, str],
         sandbox_bash: bool,
+        connectors: tuple[str, ...] = (),
         compact_at: int = 0,
         compact_asleep: int = 0,
         ttl: int = 3600,
@@ -171,6 +173,7 @@ class Session:
         self.state = state
         self.out = out
         self._sandbox_bash = sandbox_bash
+        self._connectors = connectors  # claude.ai connectors its Claude may use (projects.toml)
         self._on_state = on_state
         self._default_mode = default_mode
         self._cli_path = cli_path
@@ -271,11 +274,12 @@ class Session:
             allowed_tools=[tg_tools.SEND_FILE, tg_tools.LIST_AGENTS, tg_tools.SEND_TO_AGENTS, tg_tools.SET_ALARM,
                            tg_tools.SEARCH_HISTORY, tg_tools.READ_HISTORY],
             system_prompt={"type": "preset", "preset": "claude_code", "append": self._append_prompt()},
-            settings=json.dumps(CLI_SETTINGS),
+            settings=json.dumps(CLI_SETTINGS | {"disableClaudeAiConnectors": not self._connectors}),
             cli_path=self._cli_path,
             env={**self._cli_env, "COT_NAME": self._running_as},
             can_use_tool=permissions.make_can_use_tool(self.out, Path(self.state.cwd), self._set_waiting),
-            hooks={"PreToolUse": [make_hook(Path(self.state.cwd))]},
+            hooks={"PreToolUse": [make_hook(Path(self.state.cwd))]
+                   + ([make_connector_hook(self._connectors)] if self._connectors else [])},
             # Bash writes confined to cwd; needs working unprivileged bubblewrap on Linux.
             sandbox={"enabled": True, "allowUnsandboxedCommands": False, "autoAllowBashIfSandboxed": False}
             if self._sandbox_bash

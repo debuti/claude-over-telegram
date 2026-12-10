@@ -80,3 +80,15 @@ def test_old_env_settings_become_the_same_toml(tmp_path):
     assert (p.folder("mem").cpus, p.folder("mem").memory) == ("2", "8g")
     assert p.folder("tp").mounts == ("/x", "/y:rw", "/w") and p.folder("z").mounts == ("/x", "/y:rw")
     assert p.folder("z").path == "/bin1:/bin2"
+
+
+def test_connectors_add_to_the_defaults(tmp_path):
+    p = make(tmp_path, '[defaults]\nconnectors = ["Google Calendar"]\n[projects.mail]\nconnectors = ["Gmail"]\n')
+    assert p.folder("web").connectors == ("Google Calendar",)
+    assert p.folder("mail").connectors == ("Google Calendar", "Gmail")
+    assert Projects(tmp_path / "none.toml", tmp_path / "none.env").folder("x").connectors == ()
+
+
+def test_connectors_must_be_names():
+    with pytest.raises(ValueError):
+        projects.parse("[defaults]\nconnectors = \"Gmail\"\n")

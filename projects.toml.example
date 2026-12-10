@@ -12,6 +12,8 @@ path = []
 # Environment variables, by name only: the values are in SECRETS_FILE
 # (~/.config/cot/secrets.env, NAME=value lines, chmod 600).
 env = ["CLOUDFLARE_API_TOKEN"]
+# claude.ai connectors of the bot's login its Claude may use (none if empty), as `claude mcp list` names them.
+connectors = ["Google Calendar"]
 
 # One folder (first level of the workdir): its limits replace the defaults, its lists add to them.
 [projects."my-app"]

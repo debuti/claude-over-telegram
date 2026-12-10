@@ -1,4 +1,4 @@
-"""What each project folder's containers get: limits, extra mounts, PATH and environment variables.
+"""What each project folder's containers get: limits, extra mounts, PATH, environment variables and connectors.
 
 Described in projects.toml (see projects.toml.example), read again whenever it changes, so an
 edit applies to each folder's next container start without restarting the bot. The variables'
@@ -30,6 +30,7 @@ class Folder:
     mounts: tuple[str, ...] = ()  # host paths it also sees, at the same path, "path[:rw]"
     path: str = ""  # prepended to PATH in its containers
     env: dict[str, str] = field(default_factory=dict)  # name -> value, from the secrets file
+    connectors: tuple[str, ...] = ()  # claude.ai connectors its Claude may use, by name ("Google Calendar")
 
 
 @dataclass(frozen=True)
@@ -54,7 +55,7 @@ def parse(text: str) -> Spec:
         data = tomllib.loads(text)
     except tomllib.TOMLDecodeError as e:
         raise ValueError(str(e)) from None
-    keys = {"cpus", "memory", "sandbox", "mounts", "path", "env", "app_env"}  # app_env: appd's
+    keys = {"cpus", "memory", "sandbox", "mounts", "path", "env", "app_env", "connectors"}  # app_env: appd's
     sections = {"defaults": data.get("defaults", {})} | {
         f"projects.{k}": v for k, v in data.get("projects", {}).items()
     }
@@ -63,7 +64,7 @@ def parse(text: str) -> Spec:
             raise ValueError(f"[{where}] must be a table")
         if unknown := set(s) - keys:
             raise ValueError(f"[{where}]: unknown {', '.join(sorted(unknown))}")
-        for k in ("mounts", "path", "env", "app_env"):
+        for k in ("mounts", "path", "env", "app_env", "connectors"):
             if not isinstance(s.get(k, []), list) or not all(isinstance(x, str) for x in s.get(k, [])):
                 raise ValueError(f"[{where}] {k} must be a list of strings")
         for name in s.get("env", []) + s.get("app_env", []):
@@ -157,6 +158,7 @@ class Projects:
             mounts=tuple(_mount(m) for m in d.get("mounts", []) + p.get("mounts", [])),
             path=":".join(_path(x) for x in d.get("path", []) + p.get("path", [])),
             env={n: self._values[n] for n in names if n in self._values},
+            connectors=tuple(dict.fromkeys(d.get("connectors", []) + p.get("connectors", []))),
         )
 
 

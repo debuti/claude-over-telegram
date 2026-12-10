@@ -139,6 +139,7 @@ that doesn't parse is logged and the last good one kept).
 | `path`    | `[]` | Directories put first on its PATH (the image already has Node, Python, a JDK (Temurin 21), Rust (with the wasm and Android targets), wasm-bindgen, uv, ffmpeg and the Android SDK with its NDK) |
 | `app_env` | `[]` | The same for the app appd deploys (see [appd](#apps-next-to-their-agents-appd)) |
 | `env`     | `[]` | Names of environment variables Claude and its commands get; their values come from `SECRETS_FILE` (`NAME=value` lines, `chmod 600`), so `projects.toml` holds no secret. A changed value applies on Claude's next start, the container kept |
+| `connectors` | `[]` | claude.ai connectors of the bot's login its Claude may use, by name as `claude mcp list` shows them without `claude.ai ` (e.g. `["Google Calendar"]`); with none, they're all off. The CLI loads all of them or none, so the others are listed but every call to them is denied |
 | `sandbox` | `true` | `false`: its conversations run on the host, outside Docker (they still get `env`); the workdir's own name is the General chat's |
 
 A Claude can read its own variables, and so can anything it runs: `env` gathers
