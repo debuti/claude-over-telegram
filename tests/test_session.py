@@ -203,20 +203,40 @@ def limited(sess):
     return sess
 
 
-async def test_messages_during_a_turn_go_together_and_stay_saved_until_then():
+async def test_messages_during_a_turn_reach_claude_in_it_together():
+    sess = make()
+    delivered = []
+
+    async def on_delivered(ids):
+        delivered.append(ids)
+
+    sess.on_delivered = on_delivered
+    FakeClient.scripts = [[answer(), INTERRUPT, result()], []]  # Claude reads them within its turn
+    await sess.send("one", [1])
+    await until(lambda: FakeClient.queries == ["one"])
+    await sess.send("two", [2])
+    await sess.send("three", [3])
+    await until(lambda: len(FakeClient.queries) == 2)
+    assert FakeClient.queries[1] == "two\n\nthree"
+    assert delivered == [[1], [2, 3]] and sess.state.pending == []
+    assert sess.busy
+    await sess._client.interrupt()
+    await until(lambda: not sess.busy)
+    assert len(sess.entries) == 1 and len(FakeClient.queries) == 2
+    await sess.close()
+
+
+async def test_messages_wait_for_the_next_turn_once_this_one_is_stopping():
     sess = make()
     FakeClient.scripts = [[answer(), INTERRUPT, result()]]
     await sess.send("one")
     await until(lambda: FakeClient.queries == ["one"])
+    sess._stopping = True  # as /stop or a sleep leaves it, without dropping what comes after
     await sess.send("two")
-    await sess.send("three")
     await asyncio.sleep(0.05)
-    assert FakeClient.queries == ["one"]
-    assert [p["text"] for p in sess.state.pending] == ["two", "three"]  # what a restart passes on
+    assert FakeClient.queries == ["one"] and [p["text"] for p in sess.state.pending] == ["two"]
     await sess._client.interrupt()
-    await until(lambda: len(FakeClient.queries) == 2)
-    assert FakeClient.queries[1] == "two\n\nthree"
-    await until(lambda: not sess.state.pending)
+    await until(lambda: FakeClient.queries == ["one", "two"])
     await sess.close()
 
 
@@ -484,7 +504,7 @@ async def test_sleep_interrupts_a_turn_that_goes_on_polling():
 
 async def test_sleep_leaves_it_up_if_a_message_waits():
     sess = make()
-    FakeClient.scripts = [[answer(), INTERRUPT, result()]]
+    FakeClient.scripts = [[answer(), INTERRUPT, result()], []]  # "second" reaches it in the turn
     await sess.send("first")
     await until(lambda: sess.busy)
     await sess.send("second")

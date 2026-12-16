@@ -1,7 +1,8 @@
 """One Claude Code conversation, driven through the Agent SDK.
 
 Incoming user messages go into a queue; a single consumer task feeds them to
-Claude one turn at a time. A reader task forwards everything Claude says, also
+Claude one turn at a time; those that come while a turn runs are handed to it
+mid-turn, and Claude Code reads them before its next step. A reader task forwards everything Claude says, also
 the turns it starts on its own (a background job finishing, a Monitor event),
 which would otherwise wait unread and come out as the reply to the next message.
 """
@@ -73,7 +74,7 @@ CLI_SETTINGS = {
 # this long at most: the process is what tells Claude they ended.
 TASK_WAIT = 6 * 60 * 60
 # Telegram splits long texts into several messages: wait this long after the last one
-# so they reach Claude as a single turn. Messages queued during a turn merge too.
+# so they reach Claude as a single turn. Messages sent during a turn merge too.
 GATHER_SECONDS = 3.0
 # Put to sleep for an alarm: how long the running turn gets to end on its own before it's
 # interrupted, and then how long the interrupt gets.
@@ -218,6 +219,7 @@ class Session:
         self._fresh = False  # no turn yet in this Claude process
         self._probe: dict | None = None  # the running turn's cache measurements, for the usage log
         self._limit_hit = False  # the running turn was turned down by a plan limit
+        self._fed = False  # this turn has had messages handed to it as it ran
         self._limit_resets: float | None = None  # when, as far as Claude said
         self._handed_back = False  # a limit during this turn's compaction took its messages too
         self._worked = False  # the running turn got some answer from Claude
@@ -403,13 +405,14 @@ class Session:
         """End the Claude process, and with it whatever it runs (background waits, polling loops).
 
         The running turn gets `grace` seconds to end, then it's interrupted. Not if messages
-        are waiting for Claude by then: someone is talking to it. True if no process is left.
+        are waiting for Claude by then, or reached it during the turn: someone is talking to it.
+        True if no process is left.
         Jobs started detached (setsid nohup) live on; so does the conversation, resumed by the next message.
         """
         deadline = time.monotonic() + grace
         while self.busy and time.monotonic() < deadline:
             await asyncio.sleep(0.5)
-        if self.busy and not self.queued:
+        if self.busy and not self.queued and not self._fed:
             self._stopping = True
             await permissions.cancel_for(self.out)
             if self._client:
@@ -608,17 +611,23 @@ class Session:
         self._keepalive = not real
         items = real or items[:1]
         self._turn_done = asyncio.get_running_loop().create_future()
-        self._limit_hit = self._login_lost = self._compact_error = self._worked = False
+        self._limit_hit = self._login_lost = self._compact_error = self._worked = self._fed = False
         if not self._keepalive:  # keep-alives don't count as use: they stop some hours after it
             self.state.last_active = time.time()
         self._begin_turn()
         await self._client.query("\n\n".join(item["text"] for item in items))
-        # Claude has them: no longer pending, and the user sees they arrived.
-        self.state.pending = [p for p in self.state.pending if p not in items]
-        self._on_state(self.state)
-        if self.on_delivered:
-            await self.on_delivered([i for item in items for i in item["ids"]])
-        await self._turn_done
+        await self._delivered(items)
+        # Messages sent while Claude works reach it at once: it reads them before its next step.
+        feeder = None if self._keepalive or self._compacting else asyncio.create_task(self._feed(items))
+        try:
+            await self._turn_done
+        finally:
+            if feeder:
+                feeder.cancel()
+                try:
+                    await feeder
+                except asyncio.CancelledError:
+                    pass
         if self._limit_hit:
             # Claude did nothing with them if it got no further than the limit: they go again.
             # If it did, it's its work that has to go on.
@@ -630,6 +639,59 @@ class Session:
         elif self.state.limit_auto and not self._keepalive and not self._compacting:
             self.state.limit_auto = ""  # it got through: a later limit asks again
             self._on_state(self.state)
+
+    async def _delivered(self, items: list[dict]) -> None:
+        """Claude has them: no longer pending, and the user sees they arrived."""
+        self.state.pending = [p for p in self.state.pending if p not in items]
+        self._on_state(self.state)
+        if self.on_delivered:
+            await self.on_delivered([i for item in items for i in item["ids"]])
+
+    def _blocked(self) -> bool:
+        """The running turn can't take more: it's ending, or a limit or a lost login stopped it."""
+        return bool(
+            self._stopping or self._limit_hit or self._login_lost or self._limit_resets
+            or self._turn_done is None or self._turn_done.done()
+        )
+
+    async def _feed(self, items: list[dict]) -> None:
+        """Hand Claude, in the middle of its turn, what the user sends meanwhile.
+
+        Claude Code reads them at its next step (between two tool calls); if the turn has none
+        left they make a turn of their own, which the reader takes as one Claude started.
+        They join `items`, so a limit hands them back with the rest.
+        """
+        try:
+            while True:
+                self._gathered = [await self._queue.get()]
+                while True:
+                    try:
+                        self._gathered.append(await asyncio.wait_for(self._queue.get(), GATHER_SECONDS))
+                    except asyncio.TimeoutError:
+                        break
+                new = [i for i in self._gathered if not i.get("keepalive")]
+                if not new:  # a keep-alive is not needed while Claude works
+                    self._gathered = []
+                    continue
+                if self._blocked():
+                    return  # they wait for the consumer, like before
+                self._gathered = []
+                # Whole, even if the turn ends meanwhile: half handed over, they'd be lost or go twice.
+                await asyncio.shield(self._hand_over(new, items))
+        finally:
+            # Not handed to Claude: back to the front of the queue, in order (a /stop emptied it).
+            if self._gathered:
+                rest = [self._queue.get_nowait() for _ in range(self._queue.qsize())]
+                for item in self._gathered + rest:
+                    self._queue.put_nowait(item)
+                self._gathered = []
+
+    async def _hand_over(self, new: list[dict], items: list[dict]) -> None:
+        assert self._client
+        await self._client.query("\n\n".join(item["text"] for item in new))
+        items.extend(new)
+        self._fed = True
+        await self._delivered(new)
 
     async def _limited(self, turned_down: list[dict], cut: bool) -> None:
         """A plan limit stopped Claude: nothing queued can reach it, so the bot keeps it all."""

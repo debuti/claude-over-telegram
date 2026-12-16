@@ -223,8 +223,9 @@ systemctl --user daemon-reload
 
 Write to the bot as you would in the terminal. Messages sent a few seconds
 apart reach Claude together, as one, so a long text Telegram splits in pieces
-isn't answered piece by piece; those sent while Claude is working are queued
-and merged the same way. By default you only see Claude's replies; `/tools calls`
+isn't answered piece by piece. Those sent while Claude is working reach it in
+the middle of its task, merged the same way: Claude Code reads them before its
+next step, so you can correct or add to what it's doing without `/stop`. By default you only see Claude's replies; `/tools calls`
 shows tool calls as a compact, live-updated list. While Claude works the chat
 shows "typing…", also when it picks up something on its own (a background job
 finishing). A 👀 reaction marks each message once Claude has it; messages still
