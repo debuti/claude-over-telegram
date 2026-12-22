@@ -329,6 +329,7 @@ class Bot:
         usage.history = cfg.state_dir / "usage_history.jsonl"
         self.sessions: dict[Key, Session] = {}
         self.typing: dict[Key, asyncio.Task] = {}
+        self.seen: dict[Key, list[int]] = {}  # messages wearing 👀, until Claude stops working
         self.albums: dict[str, uploads.AlbumCollector] = {}
         # Messages sent to a topic before it has a folder; delivered once one is picked.
         self.no_folder: dict[Key, list[tuple[str, list[int]]]] = {}
@@ -582,12 +583,25 @@ class Bot:
             self.typing[key] = asyncio.create_task(self._keep_typing(key, sess))
 
     async def _acknowledge(self, key: Key, ids: list[int]) -> None:
-        """👀 on each message once Claude has it: one without it never arrived."""
+        """👀 on each message once Claude has it: one without it never arrived.
+
+        Taken off when Claude stops working, so Telegram's unread-reactions button doesn't linger.
+        """
         for msg_id in ids:
             try:
                 await self.app.bot.set_message_reaction(key[0], msg_id, reaction="👀")
+                self.seen.setdefault(key, []).append(msg_id)
             except TelegramError as e:  # reactions off in this chat, message deleted…
                 log.debug("reaction failed: %s", e)
+        if key in self.sessions:  # the typing loop is what takes them off
+            self._ensure_typing(key, self.sessions[key])
+
+    async def _unacknowledge(self, key: Key) -> None:
+        for msg_id in self.seen.pop(key, []):
+            try:
+                await self.app.bot.set_message_reaction(key[0], msg_id, reaction=None)
+            except TelegramError as e:
+                log.debug("reaction removal failed: %s", e)
 
     async def _keep_typing(self, key: Key, sess: Session) -> None:
         chat_id, thread_id = key
@@ -601,6 +615,7 @@ class Bot:
                 pass
             await asyncio.sleep(4)
         self.typing.pop(key, None)
+        await self._unacknowledge(key)
 
     def _remember(self, key: Key, text: str, ids: list[int] | None) -> None:
         for msg_id in ids or []:

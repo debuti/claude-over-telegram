@@ -228,7 +228,8 @@ the middle of its task, merged the same way: Claude Code reads them before its
 next step, so you can correct or add to what it's doing without `/stop`. By default you only see Claude's replies; `/tools calls`
 shows tool calls as a compact, live-updated list. While Claude works the chat
 shows "typing…", also when it picks up something on its own (a background job
-finishing). A 👀 reaction marks each message once Claude has it; messages still
+finishing). A 👀 reaction marks each message once Claude has it, and goes once Claude
+stops working (so Telegram's unread-reactions button doesn't linger); messages still
 waiting when the bot restarts are passed on when it is back.
 
 While a 5-hour or weekly plan limit stops Claude, messages wait instead of being
