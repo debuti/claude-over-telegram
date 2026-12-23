@@ -1,0 +1,13 @@
+# A weekly PR when claude-agent-sdk has a new version; check.yml tests it.
+# Merged by hand: the tests don't run the bot against a real Claude.
+version: 2
+updates:
+  - package-ecosystem: pip
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+      time: "09:00"
+      timezone: Europe/Madrid
+    allow:
+      - dependency-name: claude-agent-sdk
