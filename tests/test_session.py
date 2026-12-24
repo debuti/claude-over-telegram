@@ -3,6 +3,7 @@ import json
 import time
 
 import pytest
+from claude_agent_sdk import UserMessage
 
 from cot import session as session_mod
 from cot.session import Session, transcript_context
@@ -263,6 +264,19 @@ async def test_a_turn_claude_started_makes_messages_wait_for_its_end():
     await client._out.put(result())
     await until(lambda: len(FakeClient.queries) == 2)
     assert FakeClient.queries[1] == "two\n\nthree"
+    await sess.close()
+
+
+async def test_the_echo_of_a_model_change_is_not_a_turn():
+    sess = make()
+    await sess.send("first")
+    await until(lambda: not sess.pending and sess.entries)
+    echo = "<local-command-stdout>Set model to `claude-opus-5-6`</local-command-stdout>"
+    await sess._client._out.put(UserMessage(content=echo))
+    await asyncio.sleep(0.05)
+    assert not sess.busy
+    await sess.send("next")
+    await until(lambda: FakeClient.queries == ["first", "next"])
     await sess.close()
 
 

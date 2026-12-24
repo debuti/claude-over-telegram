@@ -103,6 +103,15 @@ def idle_disconnect() -> int:
 TOKEN_KINDS = ("input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens", "output_tokens")
 
 
+def _command_output(msg) -> bool:
+    """The echo of a local command, e.g. "Set model to…" when the model changes: not part of any turn."""
+    return (
+        isinstance(msg, UserMessage)
+        and isinstance(msg.content, str)
+        and msg.content.lstrip().startswith("<local-command-")
+    )
+
+
 def _transcripts(session_id: str) -> list[Path]:
     config_dir = Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude")
     return list((config_dir / "projects").glob(f"*/{session_id}.jsonl"))
@@ -774,8 +783,9 @@ class Session:
                     self.state.last_active = time.time()  # saved with the turn's result
                 if self._track_task(msg):  # bookkeeping, not a turn
                     continue
-                # Claude's system messages also come between turns, which they don't start.
-                if not self.busy and not isinstance(msg, SystemMessage):  # a turn Claude started on its own
+                # These also come between turns, which they don't start: no result would end it.
+                aside = isinstance(msg, SystemMessage) or _command_output(msg)
+                if not self.busy and not aside:  # a turn Claude started on its own
                     self.busy = True
                     self._begin_turn()
                     if self.on_active:
