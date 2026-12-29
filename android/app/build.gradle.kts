@@ -10,6 +10,7 @@ android {
         versionCode = 2
         versionName = "2.0"
     }
+    packaging { jniLibs { useLegacyPackaging = true } }  // compressed: under the 50 MB a bot can send
     buildFeatures { buildConfig = true }
     buildTypes {
         debug {
