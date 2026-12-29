@@ -578,6 +578,10 @@ git pull
 systemctl --user restart claude-over-telegram   # or ./stop.sh && ./run.sh …
 ```
 
+When a new version of the bot knows a newer model than the one picked in some conversations
+(`/model`, advisor or fallback), it suggests the change once, with a button that makes it in all of them.
+The list is `MODELS` in `cot/bot.py`; a test fails when the bundled Claude Code knows a newer one.
+
 ## Troubleshooting
 
 - **The bot doesn't answer.** Check the log (`journalctl --user -u

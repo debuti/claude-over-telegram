@@ -10,6 +10,7 @@ import subprocess
 import sys
 import time
 from datetime import datetime, timezone
+from html import escape
 from pathlib import Path
 
 from telegram import BotCommand, InlineKeyboardButton, InlineKeyboardMarkup, Update
@@ -147,6 +148,8 @@ RESTART_FILE = "restarted"  # in the state dir: the topic a /restart came from, 
 RESTART_IDLE_FILE = "restart-when-idle"
 # ...and only once no conversation has been used for this long, or it cuts a chat between two turns.
 RESTART_QUIET = 10 * 60
+SUGGESTED_FILE = "suggested_models.json"  # model changes already suggested, so each is suggested once
+UPGRADE_FILE = "upgrade_models.json"  # {"old model": "new model"}: changes to make at the next start
 VERSION_NOTICE_TRIES = 3  # conversations to try the "new version" notice in
 
 # What goes to Claude, ahead of any waiting messages, to carry on with a turn a lost login cut short.
@@ -296,6 +299,23 @@ def _inside(path: str, root: Path) -> bool:
         return Path(path).resolve().is_relative_to(root)
     except OSError:
         return False
+
+
+def model_version(model: str) -> tuple[str, tuple[int, ...]] | None:
+    """The family and version of a model id: "claude-opus-5-6" is ("opus", (5, 6)); None for an alias."""
+    m = re.fullmatch(r"claude-([a-z]+)((?:-\d{1,2})+)(?:-\d{8})?", model.removesuffix("[1m]"))
+    return (m[1], tuple(map(int, m[2][1:].split("-")))) if m else None
+
+
+def newer_model(model: str) -> str | None:
+    """The newest model of the same family, if it is newer than this one."""
+    known = model_version(model)
+    if not known:
+        return None
+    newest = max((m for m in MODELS if model_version(m)[0] == known[0]), key=model_version, default=None)
+    if not newest or model_version(newest) <= known:
+        return None
+    return newest + "[1m]" * model.endswith("[1m]")
 
 
 def newer_version(repo: Path) -> str | None:
@@ -1456,6 +1476,10 @@ class Bot:
         await app.bot.set_my_commands([BotCommand(name, desc) for name, desc in COMMANDS])
         await self._announce_version()
         await self._announce_restart()
+        try:
+            await self._update_models()
+        except Exception:
+            log.exception("could not look for newer models")
         # Messages that were waiting for Claude when the bot stopped.
         for key, state in self.store.items():
             for item in state.pending + state.held + state.for_alarm:  # sent before the restart
@@ -1536,6 +1560,78 @@ class Bot:
             if known:  # not delivered: the next start tries again
                 return
         seen.write_text(__version__)
+
+    def _picked_models(self) -> dict[str, list[Key]]:
+        """The models picked by hand (main, advisor or fallback) and the conversations using each."""
+        used: dict[str, list[Key]] = {}
+        for key, state in self.store.items():
+            if self._assigned(key):
+                for model in {state.model, state.advanced.get("advisor"), state.advanced.get("fallback")} - {None}:
+                    used.setdefault(model, []).append(key)
+        return used
+
+    async def _change_model(self, old: str, new: str) -> str:
+        """Puts the new model wherever the old one was picked; returns what it did, for the user."""
+        keys = self._picked_models().get(old, [])
+        for key in keys:
+            state, sess = self._state(key), self.sessions.get(key)
+            roles = [name for name in ("advisor", "fallback") if state.advanced.get(name) == old]
+            for name in roles:
+                state.advanced[name] = new
+            if state.model == old:
+                state.model = new
+                if sess:
+                    try:
+                        await sess.set_model(new)
+                    except Exception:  # its next process starts with it
+                        log.exception("set_model failed")
+                        sess.restart_later()
+            if roles and sess:
+                sess.restart_later()
+            self.store.put(key, state)
+        count = f"{len(keys)} conversation{'s' * (len(keys) != 1)}"
+        return f"🧠 {MODELS.get(old, old)} → {MODELS.get(new, new)} in {count}"
+
+    async def _update_models(self) -> None:
+        """Makes the changes of model asked for in UPGRADE_FILE, and suggests, once each, those of
+        conversations whose model has a newer version since the bot (and its Claude Code) was updated."""
+        asked = self.cfg.state_dir / UPGRADE_FILE
+        done = []
+        if asked.exists():
+            for old, new in json.loads(asked.read_text()).items():
+                done.append(await self._change_model(old, new))
+            asked.unlink()
+        path = self.cfg.state_dir / SUGGESTED_FILE
+        suggested = json.loads(path.read_text()) if path.exists() else []
+        found = {old: new for old in self._picked_models() if (new := newer_model(old))}
+        found = {old: new for old, new in found.items() if f"{old} {new}" not in suggested}
+        topics = self._bot_topics()
+        for text in done:
+            for key in topics:
+                if await self._output(key).send_html(text, silent=True):
+                    break
+        for old, new in found.items():
+            names = [self._state(key).title or Path(self._state(key).cwd).name for key in self._picked_models()[old]]
+            text = (
+                f"🧠 <b>{MODELS[new.removesuffix('[1m]')]}</b> is out, and these conversations are set to "
+                f"{escape(MODELS.get(old, old))}: {escape(', '.join(names))}.\n"
+                "Change them? Each one's next message sends its context again, without the prompt cache."
+            )
+            buttons = InlineKeyboardMarkup([[
+                InlineKeyboardButton("⬆️ Change", callback_data=f"newer:{old}"),
+                InlineKeyboardButton("Leave as is", callback_data="newer:"),
+            ]])
+            for key in topics:
+                if await self._output(key).send_html(text, reply_markup=buttons):
+                    suggested.append(f"{old} {new}")
+                    path.write_text(json.dumps(suggested))
+                    break
+
+    async def _on_newer_model(self, key: Key, query, old: str) -> None:
+        await query.answer()
+        await query.edit_message_reply_markup(None)
+        if old and (new := newer_model(old)):
+            await self._output(key).notice(await self._change_model(old, new))
 
     async def _alarm_loop(self) -> None:
         while True:
@@ -2684,6 +2780,8 @@ class Bot:
             await self._on_agent_send(key, query, rest)
         elif kind == "wakeup":
             await self._on_wakeup(key, query, rest)
+        elif kind == "newer":
+            await self._on_newer_model(key, query, rest)
         elif kind == "cwd":
             await query.answer()
             await query.edit_message_reply_markup(None)
