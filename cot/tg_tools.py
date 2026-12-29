@@ -21,9 +21,9 @@ SEND_TO_AGENTS = f"mcp__{SERVER}__send_to_agents"
 SET_ALARM = f"mcp__{SERVER}__set_alarm"
 SEARCH_HISTORY = f"mcp__{SERVER}__search_history"
 READ_HISTORY = f"mcp__{SERVER}__read_history"
-ALARM_MAX_MINUTES = 31 * 24 * 60  # a month
+ALARM_MAX_MINUTES = 92 * 24 * 60  # three months
 # A recurring alarm: how often it may ring, at most and at least, and how many times.
-ALARM_EVERY_MIN, ALARM_EVERY_MAX = 15, 31 * 24 * 60
+ALARM_EVERY_MIN, ALARM_EVERY_MAX = 15, ALARM_MAX_MINUTES
 ALARM_TIMES_MAX = 100
 MAX_UPLOAD = 50 * 1024 * 1024  # Bot API limit for files sent by bots
 

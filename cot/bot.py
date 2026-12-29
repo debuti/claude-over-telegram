@@ -242,9 +242,11 @@ def _span(minutes: int) -> str:
 
 
 def _clock(at: float) -> str:
-    """The time, and the day too unless it's today."""
-    day = time.strftime("%a %d ", time.localtime(at)) if time.localtime(at)[:3] != time.localtime()[:3] else ""
-    return day + time.strftime("%H:%M", time.localtime(at))
+    """The time, and the day too unless it's today, with its month once the day alone could be another's."""
+    then = time.localtime(at)
+    if then[:3] == time.localtime()[:3]:
+        return time.strftime("%H:%M", then)
+    return time.strftime("%a %d %b %H:%M" if at - time.time() > 27 * 86400 else "%a %d %H:%M", then)
 
 
 def _duration(text: str) -> int | None:
@@ -271,17 +273,19 @@ def _parse_alarm(args: list[str], now: float) -> tuple[float, int | None, str]:
         at = time.mktime((t.tm_year, t.tm_mon, t.tm_mday, hour, minute, 0, 0, 0, -1))
         if at <= now:
             at = time.mktime((t.tm_year, t.tm_mon, t.tm_mday + 1, hour, minute, 0, 0, 0, -1))
-    elif (minutes := _duration(first)) and minutes <= tg_tools.ALARM_EVERY_MAX:
+    elif (minutes := _duration(first)) and minutes <= tg_tools.ALARM_MAX_MINUTES:
         at = now + minutes * 60
     else:
-        raise ValueError(f"When? {first} isn't a time or a duration up to 7 days.\n\n{ALARM_USAGE}")
+        days = tg_tools.ALARM_MAX_MINUTES // 1440
+        raise ValueError(f"When? {first} isn't a time or a duration up to {days} days.\n\n{ALARM_USAGE}")
     every = None
     if rest and rest[0].lower() == "daily":
         every, rest = 1440, rest[1:]
     elif len(rest) >= 2 and rest[0].lower() == "every":
         every, rest = _duration(rest[1]), rest[2:]
         if not every or not tg_tools.ALARM_EVERY_MIN <= every <= tg_tools.ALARM_EVERY_MAX:
-            raise ValueError(f"every: from {tg_tools.ALARM_EVERY_MIN} min to 7 days, e.g. every 2h")
+            days = tg_tools.ALARM_EVERY_MAX // 1440
+            raise ValueError(f"every: from {tg_tools.ALARM_EVERY_MIN} min to {days} days, e.g. every 2h")
     reason = " ".join(rest).strip()
     if not reason:
         raise ValueError(f"What should Claude do then?\n\n{ALARM_USAGE}")

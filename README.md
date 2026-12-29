@@ -394,7 +394,7 @@ the same way, with their own button.
 
 Instead of checking on a long test run or build over and over (each check
 re-sends the whole conversation), Claude can ask to be woken up later with a
-`set_alarm` tool: how many minutes from now (up to a month) and what to do then.
+`set_alarm` tool: how many minutes from now (up to three months) and what to do then.
 You get a button with both, in every permission mode; nothing is set without it.
 Approved, the message shows when it rings and gets a 🔕 Cancel button, and the
 bot ends that conversation's Claude process so nothing of it keeps polling: the
@@ -416,7 +416,7 @@ shows `⏰ Alarm` and Claude gets a message with its reason, past the wake warni
 restarts; a topic moved to another folder since isn't woken. At most 30 per
 conversation, asked for or set.
 
-An alarm can also recur: after its first ring, again every so often (15 min to a month,
+An alarm can also recur: after its first ring, again every so often (15 min to three months,
 e.g. a daily check), until cancelled or for a number of times you see on the request.
 Each ring shows how many so far, when the next one is and a 🔕 Cancel button; rings
 missed while the bot was down don't all come at once. Between rings the conversation
@@ -426,7 +426,7 @@ is as usual: your messages reach Claude, they don't wait for it.
 You can set your own too, with no button to approve: `/alarm <when> [every <interval> | daily] <text>`,
 where *when* is minutes (`90`), `45m`, `2h`, `1d`, `1h30m` or a time (`09:00`, the next one), e.g.
 `/alarm 09:00 daily summarise yesterday's errors in app.log`. When it rings Claude gets the text,
-as from you. Up to 10 per conversation, apart from Claude's 3; they don't put Claude to sleep nor
+as from you. Up to 10 per conversation, apart from Claude's 30; they don't put Claude to sleep nor
 hold your messages, and `/wake` leaves them alone.
 
 ## Parallel conversations
