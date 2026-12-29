@@ -1,7 +1,6 @@
-"""Voice: what is said aloud, spoken answers to prompts, and the hands-free app's connection."""
+"""Voice: what is said aloud, spoken answers to prompts, and the hands-free app's messages."""
 
 import asyncio
-import json
 from types import SimpleNamespace
 
 import pytest
@@ -52,13 +51,19 @@ def test_path_in():
 class Telegram:
     def __init__(self):
         self.sent, self.voices, self.edits, self.topics = [], [], [], []
+        self.captions, self.deleted = [], []  # of the voices, with their topic
 
     async def send_message(self, chat_id, text, **kwargs):
         self.sent.append(text)
         return SimpleNamespace(message_id=100 + len(self.sent))
 
-    async def send_voice(self, chat_id, voice, **kwargs):
+    async def send_voice(self, chat_id, voice, caption=None, message_thread_id=None, disable_notification=False):
         self.voices.append(voice.decode())
+        self.captions.append((message_thread_id, caption))
+        assert disable_notification == bool(caption)  # the app plays it: Telegram needn't ring too
+
+    async def delete_message(self, chat_id, message_id):
+        self.deleted.append(message_id)
 
     async def edit_message_text(self, text, **kwargs):
         self.edits.append(text)
@@ -69,22 +74,6 @@ class Telegram:
     async def create_forum_topic(self, chat_id, name):
         self.topics.append(name)
         return SimpleNamespace(message_thread_id=50 + len(self.topics))
-
-
-class Phone:
-    """The app's server, without the network."""
-
-    def __init__(self):
-        self.said, self.texts, self.skipped = [], [], 0
-
-    def say(self, text, lang):
-        self.said.append((text, lang))
-
-    def heard(self, text):
-        self.texts.append(text)
-
-    def ignored(self):
-        self.skipped += 1
 
 
 @pytest.fixture
@@ -123,9 +112,13 @@ async def note(bot, text, lang="es"):
     return await bot.voice.on_note(KEY, None, 9)
 
 
-async def app(bot, text, lang="es", project="alpha"):
-    bot.hears = (text, lang)
-    return await bot.voice.on_app(1, project, None)
+async def app(bot, text, caption=voice.MARK, key=KEY):
+    bot.hears = (text, "es")
+    clip = bot.cfg.workdir / "clip.ogg"
+    clip.touch()
+    assert await bot.voice.on_note(key, clip, 9, caption)
+    await settle()
+    return clip.exists()
 
 
 async def settle():
@@ -226,82 +219,53 @@ async def test_cold_conversation_by_voice(bot):
     bot.store.put(KEY, state)
     rows = [[InlineKeyboardButton(a, callback_data=f"guard:abc:{a}") for a in ("r:123", "continue", "new", "compact")]]
     bot.voice.modes[KEY] = APP
-    bot.voice.app = Phone()
     await bot._output(KEY).send_html("asleep", reply_markup=InlineKeyboardMarkup(rows))
-    assert "dormida" in bot.voice.app.said[-1][0]
+    await settle()
+    assert "dormida" in bot.tg.voices[-1]
     await app(bot, "Compactar.")
     assert pressed == ["abc:compact"] and bot.submitted == []
 
 
-async def test_app_talks_to_its_project_and_changes_it(bot):
-    bot.voice.app = phone = Phone()
-    bot.voice.entered(1, "alpha")
-    assert phone.said == [("Estamos en alpha.", "es")]
-    assert await app(bot, "Pasa los tests del proyecto") is None  # about the project, not a change
+async def test_the_app_talks_and_changes_project(bot):
+    await app(bot, "Pasa los tests del proyecto")  # about the project, not a change
     assert bot.submitted[-1][0] == KEY and "driving" in bot.submitted[-1][1]
-    assert await app(bot, "Cambia al proyecto Wall Pop") == "wallmpop"
-    assert len(bot.submitted) == 1
+    assert bot.tg.sent[-1].startswith("🎙 ")  # what tells the app it was heard
     await app(bot, "¿Qué proyectos hay?")
-    assert phone.said[-1][0] == "Los proyectos son: alpha, wallmpop."
-
-
-async def test_app_answers_to_its_name_after_a_silence(bot):
-    bot.voice.app = phone = Phone()
-    bot.voice.entered(1, "alpha")
-    await app(bot, "Silencio")
-    await app(bot, "Gira a la derecha en la rotonda")
-    assert bot.submitted == [] and phone.skipped == 1 and len(phone.texts) == 1
-    await app(bot, "Oye Cloud, pasa los tests")
+    assert bot.tg.voices[-1] == "es: Los proyectos son: alpha, wallmpop."
+    assert bot.tg.captions[-1] == (7, voice.MARK)
+    await app(bot, "Cambia al proyecto Tetris")
+    assert "No encuentro" in bot.tg.voices[-1]
+    bot.store.put((1, 8), ConvState(cwd=str(bot.cfg.workdir / "wallmpop")))
+    await app(bot, "Cambia al proyecto Wall Pop")
+    assert bot.tg.voices[-1] == "es: Estamos en wallmpop." and bot.tg.captions[-1] == (8, voice.HERE)
+    assert KEY not in bot.voice.modes and bot.voice.modes[(1, 8)] == APP
     assert len(bot.submitted) == 1
-    bot.voice._heard_at -= voice.QUIET + 1
-    await app(bot, "Y luego compramos el pan")
-    assert len(bot.submitted) == 1 and phone.skipped == 2
 
 
-async def test_the_app_connection(bot, tmp_path):
-    aiohttp = pytest.importorskip("aiohttp")
-    from cot.voiceapp import VoiceApp
+async def test_the_app_is_told_the_question_waiting_in_the_project_it_goes_to(bot):
+    await app(bot, "Cambia al proyecto alpha", key=(1, 8))
+    task = await ask(bot, "🔐 <b>Claude wants to run:</b>\n💻 Bash\n<pre>ls</pre>")
+    await app(bot, "Cambia al proyecto alpha")
+    assert ["Estamos en alpha" in bot.tg.voices[-2], "ejecutar: ls" in bot.tg.voices[-1]] == [True, True]
+    await app(bot, "Sí", voice.UNSURE)  # it was asked: no need to call Claude by name
+    assert await task == permissions.ALLOW
 
-    def server():
-        return VoiceApp(bot.voice, tmp_path / "app.json", "127.0.0.1:18790", "wss://example.org")
 
-    bot.voice.app = served = server()
-    await served.start()
-    assert served._runner is None  # nobody paired: it doesn't listen
-    url, _, token = (await served.pair(1)).partition("|")
-    assert url == "wss://example.org" and token not in (tmp_path / "app.json").read_text()
-    address, auth = "http://127.0.0.1:18790/voice", {"Authorization": f"Bearer {token}"}
-
-    async def until(ws, kind):
-        while True:
-            msg = json.loads((await ws.receive(timeout=5)).data)
-            if msg["t"] == kind:
-                return msg
-
-    async with aiohttp.ClientSession() as http:
-        with pytest.raises(aiohttp.WSServerHandshakeError):
-            await http.ws_connect(address, headers={"Authorization": "Bearer nope"})
-        async with http.ws_connect(address, headers=auth) as ws:
-            assert (await until(ws, "projects"))["names"] == ["alpha", "wallmpop"]
-            await ws.send_json({"t": "project", "name": "alpha"})
-            said = await until(ws, "say")
-            assert said["text"] == "Estamos en alpha."
-            bot.hears = ("Pasa los tests ahora", "es")
-            for _ in range(2):  # sent again after a cut: taken once
-                await ws.send_bytes(b"i" * 16 + b"\0\0" * 1600)
-                await until(ws, "got")
-            await asyncio.sleep(0.1)
-            assert len(bot.submitted) == 1
-        # Not acknowledged, it comes again on the next connection, and then no more.
-        async with http.ws_connect(address, headers=auth) as ws:
-            again = await until(ws, "say")
-            assert again == said
-            await ws.send_json({"t": "ack", "n": again["n"]})
-            await asyncio.sleep(0.1)
-        assert not served._outbox
-        await served.unpair()
-        with pytest.raises(aiohttp.ClientError):
-            await http.ws_connect(address, headers=auth)
+async def test_the_app_answers_to_its_name_after_a_silence(bot):
+    assert not await app(bot, "Gira a la derecha en la rotonda", voice.UNSURE)
+    assert not await app(bot, "")  # a noise
+    assert bot.submitted == [] and bot.tg.sent == [] and bot.tg.voices == [] and bot.tg.deleted == [9, 9]
+    assert await app(bot, "Oye Cloud, pasa los tests", voice.UNSURE)
+    assert len(bot.submitted) == 1
+    await app(bot, "Oye Claude")
+    assert bot.tg.voices[-1] == "es: Dime."
+    await app(bot, "Silencio")
+    assert bot.tg.captions[-1] == (7, voice.HUSHED)
+    bot.sessions[KEY] = SimpleNamespace(busy=True, waiting=False, out=bot._output(KEY))
+    await app(bot, "Y luego compramos el pan", voice.QUIET)
+    assert len(bot.submitted) == 1
+    await app(bot, "Y luego mira el log", voice.UNSURE)  # Claude is on it: this may well be for it
+    assert len(bot.submitted) == 2
 
 
 async def test_output_sends_voice(bot, tmp_path):

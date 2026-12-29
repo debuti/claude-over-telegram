@@ -387,12 +387,6 @@ class Bot:
         self.usage_log = usagelog.UsageLog(cfg.state_dir / "usage.jsonl", cfg.cli_path or container.bundled_cli())
         if speech.available():
             self.voice = voice.Voice(self, cfg.state_dir / "voice", cfg.voice_model)
-            if cfg.voice_url:
-                from . import voiceapp  # needs aiohttp, optional too
-
-                self.voice.app = voiceapp.VoiceApp(
-                    self.voice, cfg.state_dir / "voice" / "app.json", cfg.voice_listen, cfg.voice_url
-                )
         self.app = (
             Application.builder()
             .token(cfg.telegram_token)
@@ -1481,7 +1475,8 @@ class Bot:
             await self._output(key).notice(f"⚠️ Could not save the file: {e}")
             return
         if msg.voice and self.voice:
-            if await self.voice.on_note(key, Path(self._state(key).cwd) / uploads.path_in(line), msg.message_id):
+            path = Path(self._state(key).cwd) / uploads.path_in(line)
+            if await self.voice.on_note(key, path, msg.message_id, msg.caption or ""):
                 return
             await self._output(key).notice("⚠️ Could not understand the voice message; Claude gets it as a file")
         if msg.voice or msg.audio:
@@ -1529,11 +1524,6 @@ class Bot:
             if state.held and self._assigned(key) and not limit and not state.login_lost_at:
                 await self._ask_hold(key)
         self._alarm_task = asyncio.create_task(self._alarm_loop())
-        if self.voice and self.voice.app:
-            try:
-                await self.voice.app.start()
-            except OSError:
-                log.exception("the voice app's server could not start")
 
     async def _cmd_restart(self, update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
         """/restart [now]: the bot starts again, as at its daily restart; with Claude working, only with now."""
@@ -2421,32 +2411,15 @@ class Bot:
         return bool(running or dropped or cut)
 
     async def _cmd_voice(self, update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
-        """/voice: how to talk with Claude; /voice pair gives the hands-free app its code, /voice off cuts it off."""
-        key = self._key(update)
-        out = self._output(key)
+        """/voice: how to talk with Claude."""
+        out = self._output(self._key(update))
         if not self.voice:
             await out.notice("Voice is not installed: pip install -r requirements-voice.txt, then restart the bot")
             return
-        app, arg = self.voice.app, (ctx.args or [""])[0].lower()
-        if arg in ("pair", "off") and not app:
-            await out.notice("The hands-free app needs VOICE_URL set (see the README)")
-        elif arg == "pair":
-            code = await app.pair(key[0])
-            await out.send_html(
-                "🚗 Tap the code to copy it, and paste it in the app. Whoever has it can talk to Claude as you: "
-                f"delete this message afterwards. The previous code no longer works.\n\n<code>{esc(code)}</code>"
-            )
-        elif arg == "off":
-            await app.unpair()
-            await out.notice("🚗 The hands-free app is cut off; /voice pair gives it a new code")
-        else:
-            status = "not set up (VOICE_URL)" if not app else "connected" if app.connected else (
-                "paired, not connected" if app.paired else "no phone paired: /voice pair"
-            )
-            await out.notice(
-                "🎙 Send a voice message and Claude answers with another; type to go back to text.\n"
-                f"🚗 Hands-free app: {status}"
-            )
+        await out.notice(
+            "🎙 Send a voice message and Claude answers with another; type to go back to text.\n"
+            "🚗 The hands-free app does it by itself, for the car: see Voice in the README."
+        )
 
     async def _cmd_model(self, update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
         key = self._key(update)

@@ -108,9 +108,16 @@ class TelegramOutput:
         except TelegramError:
             log.exception("send_document failed")
 
-    async def send_voice(self, audio: bytes) -> None:
-        """A voice message, from OGG/Opus."""
-        await self._call(self.bot.send_voice, self.chat_id, voice=audio, message_thread_id=self.thread_id)
+    async def send_voice(self, audio: bytes, caption: str = "") -> None:
+        """A voice message, from OGG/Opus. With a caption it's for the hands-free app, which plays it: no sound."""
+        await self._call(
+            self.bot.send_voice,
+            self.chat_id,
+            voice=audio,
+            caption=caption or None,
+            disable_notification=bool(caption),
+            message_thread_id=self.thread_id,
+        )
 
     async def send_path(self, path: Path, caption: str = "") -> None:
         """Send a local file; images small enough are shown as photos."""

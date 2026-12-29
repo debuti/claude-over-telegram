@@ -8,7 +8,7 @@ import java.nio.LongBuffer
 
 /** Silero VAD (MIT, github.com/snakers4/silero-vad), a small network that holds up in a car's noise. */
 class Silero(model: ByteArray) : Detector, AutoCloseable {
-    private val env = OrtEnvironment.getEnvironment()
+    private val env = OrtEnvironment.getEnvironment().apply { setTelemetry(false) }
     private val session = env.createSession(
         model, OrtSession.SessionOptions().apply { setIntraOpNumThreads(1); setInterOpNumThreads(1) },
     )

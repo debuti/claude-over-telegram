@@ -9,7 +9,7 @@ claude-over-telegram: a Telegram bot to talk to Claude Code from the phone. Each
 - cot/container.py, server.py: the per-project containers (basic image, or the Android one with SDK, emulator, KVM and higher limits, picked per folder with /image) and the machine's load
 - cot/projects.py: projects.toml, what each folder's containers get (limits, mounts, PATH, environment variables, their values in a secrets file, which claude.ai connectors, e.g. Google Calendar)
 - cot/history.py, store.py, titles.py: past conversations, saved state, topic names
-- cot/voice.py, speech.py, voiceapp.py: talking to Claude by voice: voice notes answered with voice, and the server of the hands-free app; speech is recognised and spoken locally
-- android/: the hands-free app for the car (Bluetooth, and Android Auto's screen)
+- cot/voice.py, speech.py: talking to Claude by voice: voice notes answered with voice, by hand or through the hands-free app; speech is recognised and spoken locally
+- android/: the hands-free app for the car (Bluetooth, and Android Auto's screen): it logs in with the user's Telegram account and sends and plays the voice messages by itself
 - appd/: a host daemon, apart from the bot, through which each agent deploys its project's app (its compose file, checked first) as containers next to its own, with the `app` command, with the variables projects.toml gives it
 - claude-for-inner-agents.md: what every agent is told about the bot

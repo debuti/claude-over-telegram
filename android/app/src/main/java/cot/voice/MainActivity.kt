@@ -2,19 +2,21 @@ package cot.voice
 
 import android.Manifest
 import android.app.Activity
-import android.content.ClipboardManager
 import android.content.ComponentName
 import android.content.Intent
 import android.content.ServiceConnection
 import android.content.pm.PackageManager
-import android.graphics.Color
 import android.os.Bundle
 import android.os.IBinder
+import android.text.InputType
+import android.text.method.LinkMovementMethod
+import android.text.util.Linkify
 import android.view.Gravity
 import android.view.View
 import android.view.WindowInsets
 import android.widget.Button
 import android.widget.CheckBox
+import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.PopupMenu
 import android.widget.ScrollView
@@ -26,6 +28,12 @@ class MainActivity : Activity() {
     private lateinit var prefs: Prefs
     private var service: TalkService? = null
     private val shower: () -> Unit = { show() }
+    private val events = object : Telegram.Events { // the service only passes them on while it runs
+        override fun changed() = show()
+        override fun voice(topic: Int, id: Long, file: String, caption: String) {}
+        override fun heard(topic: Int, text: String) {}
+        override fun sent(ok: Boolean) {}
+    }
     private lateinit var status: TextView
     private lateinit var log: TextView
     private lateinit var scroll: ScrollView
@@ -33,7 +41,12 @@ class MainActivity : Activity() {
     private lateinit var mute: Button
     private lateinit var stop: Button
     private lateinit var project: Button
-    private lateinit var pair: Button
+    private lateinit var logOut: Button
+    private lateinit var login: LinearLayout
+    private lateinit var question: TextView
+    private lateinit var answer: EditText
+    private lateinit var next: Button
+    private var step: Telegram.Step? = null
     private lateinit var carMic: CheckBox
 
     private val connection = object : ServiceConnection {
@@ -50,8 +63,11 @@ class MainActivity : Activity() {
     override fun onCreate(saved: Bundle?) {
         super.onCreate(saved)
         prefs = Prefs(this)
+        if (BuildConfig.DEBUG && intent.hasExtra("fake")) { // in debug builds only: see FakeTelegram
+            Telegram.start(this, Class.forName("cot.voice.FakeTelegram").getDeclaredConstructor().newInstance() as Backend)
+        }
+        Telegram.start(this)
         setContentView(build())
-        if (BuildConfig.DEBUG) intent.getStringExtra("code")?.let { prefs.pair(it) }
         show()
         if (BuildConfig.DEBUG && intent.hasExtra("pcm")) start()
     }
@@ -78,7 +94,18 @@ class MainActivity : Activity() {
         talk = button(R.string.start, 88) { if (service?.running == true) command(TalkService.END) else start() }
         mute = button(R.string.mute, 72) { service?.toggleMute() }
         stop = button(R.string.stop_task) { service?.stopTask() }
-        pair = button(R.string.paste_code) { paste() }
+        logOut = button(R.string.log_out) { Telegram.logOut() }
+        question = TextView(this).apply {
+            textSize = 18f
+            autoLinkMask = Linkify.WEB_URLS
+            movementMethod = LinkMovementMethod.getInstance()
+        }
+        answer = EditText(this).apply { textSize = 20f; isSingleLine = true }
+        next = button(R.string.next) { answer() }
+        login = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            listOf(question, answer, next).forEach { addView(it) }
+        }
         carMic = CheckBox(this).apply {
             setText(R.string.mic_car)
             textSize = 16f
@@ -93,16 +120,18 @@ class MainActivity : Activity() {
                 insets
             }
             addView(status)
+            addView(login)
             addView(project)
             addView(scroll, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f))
-            listOf(stop, mute, carMic, pair, talk).forEach { addView(it) }
+            listOf(stop, mute, carMic, logOut, talk).forEach { addView(it) }
         }
     }
 
     private fun show() {
         val s = service
         val on = s?.running == true
-        val paired = prefs.token.isNotEmpty()
+        val ready = Telegram.step == Telegram.Step.READY
+        showLogin()
         status.setText(s?.status ?: R.string.s_off)
         project.text = getString(R.string.project) + ": " + (s?.project?.ifEmpty { null } ?: "—")
         val text = s?.lines?.joinToString("\n\n").orEmpty()
@@ -110,12 +139,11 @@ class MainActivity : Activity() {
             log.text = text
             scroll.post { scroll.fullScroll(View.FOCUS_DOWN) }
         }
+        listOf(carMic, talk).forEach { it.visibility = if (ready || on) View.VISIBLE else View.GONE }
         listOf(project, stop, mute).forEach { it.visibility = if (on) View.VISIBLE else View.GONE }
-        pair.visibility = if (on) View.GONE else View.VISIBLE
-        talk.isEnabled = paired
+        logOut.visibility = if (ready && !on) View.VISIBLE else View.GONE
         talk.setText(if (on) R.string.end else R.string.start)
         mute.setText(if (s?.muted == true || s?.status == R.string.s_paused) R.string.unmute else R.string.mute)
-        status.setTextColor(if (s?.status == R.string.s_refused) Color.RED else log.currentTextColor)
     }
 
     private fun pickProject() {
@@ -127,12 +155,51 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun paste() {
-        val clip = getSystemService(ClipboardManager::class.java).primaryClip
-        val code = clip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(this)?.toString().orEmpty()
-        val ok = prefs.pair(code)
-        Toast.makeText(this, if (ok) R.string.paired else R.string.bad_code, Toast.LENGTH_LONG).show()
-        show()
+    private fun showLogin() {
+        val now = Telegram.step
+        login.visibility = if (now == Telegram.Step.READY) View.GONE else View.VISIBLE
+        if (now == step) return
+        step = now
+        question.setText(
+            when (now) {
+                Telegram.Step.API_ID -> R.string.ask_api_id
+                Telegram.Step.API_HASH -> R.string.ask_api_hash
+                Telegram.Step.PHONE -> R.string.ask_phone
+                Telegram.Step.CODE -> R.string.ask_code
+                Telegram.Step.PASSWORD -> R.string.ask_password
+                Telegram.Step.GROUP -> R.string.ask_group
+                Telegram.Step.UNKNOWN -> R.string.login_unknown
+                else -> R.string.s_connecting
+            }
+        )
+        val typed = now in setOf(
+            Telegram.Step.API_ID, Telegram.Step.API_HASH, Telegram.Step.PHONE, Telegram.Step.CODE, Telegram.Step.PASSWORD
+        )
+        answer.visibility = if (typed) View.VISIBLE else View.GONE
+        next.visibility = if (typed || now == Telegram.Step.GROUP) View.VISIBLE else View.GONE
+        next.setText(if (typed) R.string.next else R.string.pick_group)
+        answer.text.clear()
+        answer.inputType = when (now) {
+            Telegram.Step.API_ID, Telegram.Step.CODE -> InputType.TYPE_CLASS_NUMBER
+            Telegram.Step.PHONE -> InputType.TYPE_CLASS_PHONE
+            Telegram.Step.PASSWORD -> InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+            else -> InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+        }
+    }
+
+    private fun answer() {
+        if (Telegram.step == Telegram.Step.GROUP) return pickGroup()
+        Telegram.answer(answer.text.toString()) { Toast.makeText(this, it, Toast.LENGTH_LONG).show() }
+    }
+
+    private fun pickGroup() {
+        val groups = Telegram.groups().entries.toList()
+        if (groups.isEmpty()) Toast.makeText(this, R.string.no_groups, Toast.LENGTH_LONG).show()
+        PopupMenu(this, next).apply {
+            groups.forEachIndexed { i, group -> menu.add(0, i, i, group.value) }
+            setOnMenuItemClickListener { Telegram.choose(groups[it.itemId].key); true }
+            show()
+        }
     }
 
     private fun start() {
@@ -164,11 +231,14 @@ class MainActivity : Activity() {
 
     override fun onStart() {
         super.onStart()
+        Telegram.listeners.add(events)
+        show()
         bindService(Intent(this, TalkService::class.java), connection, BIND_AUTO_CREATE)
     }
 
     override fun onStop() {
         service?.listeners?.remove(shower)
+        Telegram.listeners.remove(events)
         unbindService(connection)
         service = null
         super.onStop()

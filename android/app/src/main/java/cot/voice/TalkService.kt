@@ -12,6 +12,7 @@ import android.media.AudioDeviceCallback
 import android.media.AudioDeviceInfo
 import android.media.AudioFocusRequest
 import android.media.AudioManager
+import android.media.MediaPlayer
 import android.media.ToneGenerator
 import android.os.Binder
 import android.os.Bundle
@@ -22,12 +23,13 @@ import android.os.SystemClock
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
 import android.util.Log
-import org.json.JSONObject
 import java.io.File
 import java.util.Locale
+import java.util.concurrent.ExecutorService
+import java.util.concurrent.Executors
 
 /** The conversation: it listens, sends what it hears and says the answers, with the screen off too. */
-class TalkService : Service(), Link.Events {
+class TalkService : Service(), Telegram.Events {
     inner class Local : Binder() {
         val service get() = this@TalkService
     }
@@ -35,38 +37,34 @@ class TalkService : Service(), Link.Events {
     private val main = Handler(Looper.getMainLooper())
     private lateinit var audio: AudioManager
     private lateinit var prefs: Prefs
-    private var link: Link? = null
     private var mic: Microphone? = null
+    private var encoder: ExecutorService? = null
     private var tts: TextToSpeech? = null
     private var ttsReady = false
     private var tones: ToneGenerator? = null
     private var wake: PowerManager.WakeLock? = null
     private var focus: AudioFocusRequest? = null
-    private val unsaid = ArrayList<Triple<String, String, String>>() // before the voice is ready
-    private var lastSaid = 0L // number of the latest thing taken from the bot, which may repeat them
-    private var saying = 0
+    private var player: MediaPlayer? = null
+    private val queue = ArrayDeque<Say>()
+    private var now: Say? = null // what is sounding
     @Volatile private var speaking = false
     @Volatile private var spokeAt = 0L
     @Volatile var deaf = false // muted or paused, for the recording thread
         private set
     private var needsPhone = false
-    private var fresh = true // the first connection since it was started
-    private var wanted: String? = null // project to go to once connected
+    private var wanted: String? = null // project to go to once its topics are known
     private var offlineSaid = false
-    private var refused = false
     private var paused = false
-    private var online = false
-    private var remote = "idle" // how things stand at the bot
+    private var quiet = false // told to be silent until called by name
+    private var activeAt = 0L // the latest anyone talked, here or there
     private var hearing = false
 
     var running = false
         private set
     var muted = false
         private set
-    var project = ""
-        private set
-    var projects = listOf<String>()
-        private set
+    val project get() = Telegram.topics[prefs.topic].orEmpty()
+    val projects get() = Telegram.topics.values.toList()
     val lines = ArrayDeque<String>() // the latest of the conversation, for the screen
     val listeners = LinkedHashSet<() -> Unit>()
 
@@ -74,17 +72,19 @@ class TalkService : Service(), Link.Events {
         get() = when {
             needsPhone -> R.string.s_phone
             !running -> R.string.s_off
-            refused -> R.string.s_refused
+            Telegram.step != Telegram.Step.READY && Telegram.step != Telegram.Step.STARTING -> R.string.s_login
             paused -> R.string.s_paused
             muted -> R.string.s_muted
             hearing -> R.string.s_hearing
             speaking -> R.string.s_speaking
-            !online -> R.string.s_connecting
-            remote == "working" -> R.string.s_working
-            remote == "waiting" -> R.string.s_waiting
-            remote == "quiet" -> R.string.s_quiet
+            !Telegram.online -> R.string.s_connecting
+            prefs.topic in Telegram.working -> R.string.s_working
+            quiet -> R.string.s_quiet
             else -> R.string.s_idle
         }
+
+    /** Something to say: a voice message of the bot, or a line of the app's own, by the phone's voice. */
+    private class Say(val file: String?, val text: String, val id: Long)
 
     override fun onBind(intent: Intent?) = Local()
 
@@ -92,6 +92,7 @@ class TalkService : Service(), Link.Events {
         super.onCreate()
         audio = getSystemService(AudioManager::class.java)
         prefs = Prefs(this)
+        Telegram.start(this)
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -101,10 +102,11 @@ class TalkService : Service(), Link.Events {
 
     private fun begin(intent: Intent?) {
         needsPhone = false
-        fresh = true
         wanted = intent?.getStringExtra("project")
         running = true
         if (!foreground()) return
+        activeAt = SystemClock.elapsedRealtime()
+        encoder = Executors.newSingleThreadExecutor()
         wake = getSystemService(PowerManager::class.java).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "cot:voice")
             .apply { acquire(8 * 3600_000L) }
         route()
@@ -114,12 +116,13 @@ class TalkService : Service(), Link.Events {
                 ttsReady = result == TextToSpeech.SUCCESS
                 tts?.setAudioAttributes(attributes())
                 tts?.setOnUtteranceProgressListener(progress)
-                unsaid.forEach { speak(it.first, it.second, it.third) }
-                unsaid.clear()
+                next()
             }
         }
         listen(intent?.getStringExtra("pcm"))
-        link = Link(prefs.url, prefs.token, main, this).also { it.connect() }
+        Telegram.listeners.add(this)
+        goWanted()
+        Telegram.catchUp(prefs.topic)
         main.postDelayed(offline, OFFLINE_AFTER)
         main.postDelayed(stillWorking, WORKING_EVERY)
         changed()
@@ -156,7 +159,7 @@ class TalkService : Service(), Link.Events {
                 changed()
             }
         }, onClip = { clip ->
-            main.post { link?.say(clip) }
+            main.post { send(clip) }
         })
         var wasHearing = false
         mic = Microphone(pcm?.takeIf { BuildConfig.DEBUG }?.let { File(filesDir, it) }) { frame ->
@@ -175,8 +178,10 @@ class TalkService : Service(), Link.Events {
         if (running) {
             running = false
             main.removeCallbacksAndMessages(null)
-            link?.close()
+            Telegram.listeners.remove(this)
             mic?.close()
+            encoder?.shutdown()
+            player?.release()
             tts?.shutdown()
             tones?.release()
             audio.unregisterAudioDeviceCallback(devices)
@@ -184,9 +189,9 @@ class TalkService : Service(), Link.Events {
             audio.clearCommunicationDevice()
             audio.mode = AudioManager.MODE_NORMAL
             wake?.release()
-            link = null; mic = null; tts = null; tones = null; focus = null; wake = null
-            ttsReady = false; online = false; paused = false; muted = false; deaf = false; refused = false
-            speaking = false; hearing = false; saying = 0; offlineSaid = false; remote = "idle"
+            mic = null; encoder = null; player = null; tts = null; tones = null; focus = null; wake = null
+            queue.clear(); now = null; ttsReady = false; paused = false; muted = false; deaf = false;
+            speaking = false; hearing = false; offlineSaid = false; quiet = false
         }
         stopForeground(STOP_FOREGROUND_REMOVE)
         stopSelf()
@@ -245,7 +250,14 @@ class TalkService : Service(), Link.Events {
     private fun pause(value: Boolean) {
         paused = value
         deaf = muted || paused
-        if (value) hush() else route()
+        if (value) {
+            now?.let { queue.addFirst(it) } // said again afterwards
+            if (now?.file == null) tts?.stop()
+            silence()
+        } else {
+            route()
+            next()
+        }
         changed()
     }
 
@@ -257,114 +269,156 @@ class TalkService : Service(), Link.Events {
         }
     }
 
-    private fun speak(text: String, lang: String, id: String) {
-        val voice = tts
-        if (voice == null || !ttsReady) {
-            unsaid.add(Triple(text, lang, id))
-            return
-        }
-        voice.language = when (lang) {
-            "es" -> Locale.forLanguageTag("es-ES")
-            else -> Locale.forLanguageTag(lang)
-        }
+    private fun say(what: Say) {
+        queue.addLast(what)
+        next()
+    }
+
+    private fun say(text: Int) = say(Say(null, getString(text), 0))
+
+    private fun next() {
+        if (now != null || paused) return
+        val what = queue.firstOrNull() ?: return
+        if (what.file == null && !ttsReady) return // comes back when the voice is ready
+        queue.removeFirst()
+        now = what
         if (!prefs.carMic) takeFocus()
-        if (voice.speak(text, TextToSpeech.QUEUE_ADD, Bundle(), id) == TextToSpeech.SUCCESS) {
-            saying++
-            speaking = true
+        speaking = true
+        val ok = if (what.file != null) play(what, what.file) else {
+            tts?.language = Locale.getDefault()
+            tts?.speak(what.text, TextToSpeech.QUEUE_ADD, Bundle(), "line") == TextToSpeech.SUCCESS
         }
+        if (!ok) done(what)
         changed()
     }
 
-    private fun hush() {
-        if (saying > 0) tts?.stop()
-        saying = 0
+    private fun play(what: Say, file: String): Boolean = try {
+        player = MediaPlayer().apply {
+            setAudioAttributes(attributes())
+            setDataSource(file)
+            setOnCompletionListener { done(what) }
+            setOnErrorListener { _, kind, extra ->
+                Log.w("cot", "can't play: $kind $extra")
+                done(what)
+                true
+            }
+            prepare()
+            start()
+        }
+        true
+    } catch (e: Exception) { // a file that broke on its way
+        Log.w("cot", "can't play", e)
+        false
+    }
+
+    private fun done(what: Say) {
+        if (now !== what) return
+        silence()
+        if (what.id != 0L) Telegram.played(what.id)
+        next()
+        if (now == null && !prefs.carMic) focus?.let { audio.abandonAudioFocusRequest(it) }
+        changed()
+    }
+
+    private fun silence() {
+        player?.release()
+        player = null
+        now = null
+        if (speaking) spokeAt = SystemClock.elapsedRealtime()
+        activeAt = SystemClock.elapsedRealtime()
         speaking = false
+    }
+
+    /** Someone talks over it: what it was saying, and what was to follow, counts as heard. */
+    private fun hush() {
+        (queue + listOfNotNull(now)).forEach { if (it.id != 0L) Telegram.played(it.id) }
+        queue.clear()
+        if (now == null) return
+        if (now?.file == null) tts?.stop()
+        silence()
     }
 
     private val progress = object : UtteranceProgressListener() {
         override fun onStart(id: String) {}
-        override fun onDone(id: String) = done()
-        @Deprecated("Deprecated in Java") override fun onError(id: String) = done()
-        private fun done() {
-            main.post {
-                if (saying > 0 && --saying == 0) {
-                    speaking = false
-                    spokeAt = SystemClock.elapsedRealtime()
-                    if (!prefs.carMic) focus?.let { audio.abandonAudioFocusRequest(it) }
-                    changed()
-                }
-            }
+        override fun onDone(id: String) = over()
+        @Deprecated("Deprecated in Java") override fun onError(id: String) = over()
+        private fun over() {
+            main.post { now?.takeIf { it.file == null }?.let { done(it) } }
         }
     }
 
     // --- the bot -------------------------------------------------------------------------
 
+    private fun send(pcm: ShortArray) {
+        val caption = when {
+            quiet -> Telegram.QUIET
+            SystemClock.elapsedRealtime() - activeAt > SILENCE -> Telegram.UNSURE
+            else -> Telegram.MARK
+        }
+        val file = File(cacheDir, "said-${System.nanoTime()}.ogg")
+        encoder?.execute {
+            try {
+                writeOpus(pcm, file)
+                main.post { Telegram.say(file, (pcm.size / RATE).coerceAtLeast(1), caption) }
+            } catch (e: Exception) {
+                Log.e("cot", "could not encode", e)
+                main.post { sent(false) }
+            }
+        }
+    }
+
     private val offline = Runnable {
-        if (!online && !refused) {
+        if (!Telegram.online) {
             offlineSaid = true
-            speak(getString(R.string.say_offline), Locale.getDefault().language, "offline")
+            say(R.string.say_offline)
         }
     }
 
     private val stillWorking = object : Runnable {
         override fun run() { // so silence doesn't sound like it's broken
-            if (online && remote == "working" && !speaking && !hearing && !paused) {
+            if (prefs.topic in Telegram.working && Telegram.online && !speaking && !hearing && !paused) {
                 tones?.startTone(ToneGenerator.TONE_PROP_BEEP, 60)
             }
             main.postDelayed(this, WORKING_EVERY)
         }
     }
 
-    override fun connected() {
-        online = true
-        main.removeCallbacks(offline)
-        if (offlineSaid) speak(getString(R.string.say_online), Locale.getDefault().language, "online")
-        offlineSaid = false
-        changed()
-    }
+    private var wasOnline = false
 
-    override fun disconnected() {
-        online = false
-        main.removeCallbacks(offline)
-        main.postDelayed(offline, OFFLINE_AFTER)
-        changed()
-    }
-
-    override fun refused() {
-        online = false
-        refused = true
-        speak(getString(R.string.say_refused), Locale.getDefault().language, "refused")
-        changed()
-    }
-
-    override fun message(msg: JSONObject) {
-        when (msg.getString("t")) {
-            "projects" -> {
-                val names = msg.getJSONArray("names")
-                projects = List(names.length()) { names.getString(it) }
-                prefs.projects = projects
-                project = wanted ?: msg.getString("current")
-                wanted = null
-                // Going by voice again: the bot answers aloud in the project it was left in.
-                if (project.isNotEmpty() && fresh) choose(project)
-                fresh = false
-            }
-            "say" -> {
-                val n = msg.getLong("n")
-                link?.send(JSONObject().put("t", "ack").put("n", n))
-                if (n <= lastSaid) return
-                lastSaid = n
-                note(msg.getString("text"))
-                speak(msg.getString("text"), msg.getString("lang"), n.toString())
-            }
-            "got" -> tones?.startTone(ToneGenerator.TONE_PROP_ACK, 120)
-            "heard" -> note("🎙 " + msg.getString("text"))
-            "state" -> {
-                remote = msg.getString("state")
-                project = msg.getString("project")
+    /** Telegram's connection, its topics or what goes on in them. */
+    override fun changed() {
+        if (running && Telegram.online != wasOnline) {
+            wasOnline = Telegram.online
+            main.removeCallbacks(offline)
+            if (!wasOnline) main.postDelayed(offline, OFFLINE_AFTER)
+            else if (offlineSaid) {
+                offlineSaid = false
+                say(R.string.say_online)
             }
         }
+        goWanted()
+        if (running) getSystemService(NotificationManager::class.java).notify(1, notification())
+        listeners.toList().forEach { it() }
+    }
+
+    override fun voice(topic: Int, id: Long, file: String, caption: String) {
+        if (!running) return
+        if (caption == Telegram.HERE) queue.clear() // it left the other project
+        else if (topic != prefs.topic) return
+        quiet = caption == Telegram.HUSHED
+        say(Say(file, "", id))
+    }
+
+    override fun heard(topic: Int, text: String) {
+        if (topic != prefs.topic) return
+        quiet = false
+        activeAt = SystemClock.elapsedRealtime()
+        note(text)
         changed()
+    }
+
+    override fun sent(ok: Boolean) {
+        if (ok) tones?.startTone(ToneGenerator.TONE_PROP_ACK, 120) else say(R.string.say_unsent)
     }
 
     private fun note(line: String) {
@@ -375,13 +429,26 @@ class TalkService : Service(), Link.Events {
     // --- the screen ------------------------------------------------------------------------
 
     fun choose(name: String) {
-        project = name
-        link?.send(JSONObject().put("t", "project").put("name", name))
+        val topic = Telegram.topics.entries.firstOrNull { it.value == name }?.key ?: return
+        hush()
+        prefs.topic = topic
+        activeAt = SystemClock.elapsedRealtime()
+        quiet = false
+        say(Say(null, getString(R.string.say_project, name), 0))
+        Telegram.catchUp(topic)
+        changed()
+    }
+
+    private fun goWanted() {
+        val name = wanted ?: return
+        if (!running || Telegram.topics.isEmpty()) return
+        wanted = null
+        if (name != project) choose(name)
     }
 
     fun stopTask() {
         hush()
-        link?.send(JSONObject().put("t", "stop"))
+        Telegram.write("/stop")
         changed()
     }
 
@@ -402,11 +469,6 @@ class TalkService : Service(), Link.Events {
         focus = null
         route()
         tts?.setAudioAttributes(attributes())
-    }
-
-    private fun changed() {
-        if (running) getSystemService(NotificationManager::class.java).notify(1, notification())
-        listeners.toList().forEach { it() }
     }
 
     private fun notification(): Notification {
@@ -435,5 +497,6 @@ class TalkService : Service(), Link.Events {
         const val END = "cot.voice.END"
         private const val OFFLINE_AFTER = 10_000L
         private const val WORKING_EVERY = 20_000L
+        private const val SILENCE = 120_000L // after this, the app must be called by name
     }
 }

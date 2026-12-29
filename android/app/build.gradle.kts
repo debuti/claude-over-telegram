@@ -7,8 +7,8 @@ android {
         applicationId = "cot.voice"
         minSdk = 31  // AudioManager.setCommunicationDevice
         targetSdk = 36
-        versionCode = 1
-        versionName = "1.0"
+        versionCode = 2
+        versionName = "2.0"
     }
     buildFeatures { buildConfig = true }
     buildTypes {
@@ -32,7 +32,6 @@ android {
 }
 
 dependencies {
-    implementation("com.squareup.okhttp3:okhttp:5.5.1")
     implementation("com.microsoft.onnxruntime:onnxruntime-android:1.32.0")
     testImplementation("com.microsoft.onnxruntime:onnxruntime:1.32.0")
     testImplementation("junit:junit:4.13.2")

@@ -1,17 +1,20 @@
 """Talking with Claude: what is said reaches it as a message, and its answers are read aloud.
 
 Two ways in: voice messages in a Telegram topic, answered with voice messages, and the hands-free
-Android app (voiceapp.py), which talks to one project at a time and is also written down in its
-topic. While a conversation goes by voice, Claude is asked to say what matters in a <spoken>
-block, and prompts with buttons (permissions, alarms, a cold conversation) take a spoken answer.
-Typing in the topic brings it back to text.
+Android app (android/), which sends and plays those same messages by itself, as the user's own
+Telegram account. Its messages are told by their caption: from the app, MARK (or UNSURE or QUIET,
+after a silence); to it, MARK (or HERE or HUSHED, when it has something to do besides playing it).
+The app has these captions too, in Telegram.kt.
+
+While a conversation goes by voice, Claude is asked to say what matters in a <spoken> block, and
+prompts with buttons (permissions, alarms, a cold conversation) take a spoken answer. Typing in the
+topic brings it back to text.
 """
 
 import asyncio
 import difflib
 import logging
 import re
-import time
 import unicodedata
 from dataclasses import dataclass
 from pathlib import Path
@@ -34,7 +37,11 @@ log = logging.getLogger(__name__)
 NOTE, APP = "note", "app"
 SPOKEN = re.compile(r"^[ \t]*<spoken>(.*?)</spoken>[ \t]*$", re.S | re.M)
 SAY_LIMIT = 600  # characters read aloud of an answer that came without its <spoken>
-QUIET = 120  # seconds of silence after which the app must be called by name
+MARK = "🚗"
+UNSURE = MARK + "?"  # nobody has talked to the app for a while: only what calls Claude by name counts
+QUIET = MARK + "💤"  # it was told to be silent: the same, also while Claude works
+HERE = MARK + "→"  # the app goes to this message's topic
+HUSHED = MARK + "💤"  # the app is silent from now on
 
 # Goes after the words, so previews of waiting messages show these.
 HINT = (
@@ -273,7 +280,6 @@ class Voice:
     def __init__(self, bot: "Bot", folder: Path, model: str):
         self.bot = bot
         self.speech = Speech(folder, model)
-        self.app = None  # voiceapp.VoiceApp, when it is set up
         self.modes: dict[Key, str] = {}  # conversations going by voice now
         self._ever: set[Key] = set()  # those that did: a late <spoken> is still not for showing
         self.langs: dict[Key, str] = {}
@@ -282,8 +288,6 @@ class Voice:
         self._last: dict[Key, str] = {}  # the last thing said, to repeat it
         self._speaking: dict[Key, asyncio.Lock] = {}
         self._tasks: set[asyncio.Task] = set()
-        self._quiet = False  # the app waits to be called by name
-        self._heard_at = 0.0
 
     def listener(self, key: Key) -> Listener:
         return Listener(self, key)
@@ -333,22 +337,19 @@ class Voice:
         if key in self.modes:
             self.say(key, ask.question(self._t(key)))
 
-    def say(self, key: Key, text: str, lang: str | None = None) -> None:
+    def say(self, key: Key, text: str, lang: str | None = None, mark: str = MARK) -> None:
         lang = lang or self.langs.get(key, "es")
         self._last[key] = text
-        if self.modes.get(key) == APP and self.app:
-            self._heard_at = time.monotonic()
-            self.app.say(text, lang)
-            return
-        task = asyncio.create_task(self._send_note(key, text, lang))
+        caption = mark if self.modes.get(key) == APP else ""
+        task = asyncio.create_task(self._send_note(key, text, lang, caption))
         self._tasks.add(task)
         task.add_done_callback(self._tasks.discard)
 
-    async def _send_note(self, key: Key, text: str, lang: str) -> None:
+    async def _send_note(self, key: Key, text: str, lang: str, caption: str) -> None:
         async with self._speaking.setdefault(key, asyncio.Lock()):  # in order
             try:
                 audio = await self.speech.speak(text, lang)
-                await self.bot._output(key).send_voice(audio)
+                await self.bot._output(key).send_voice(audio, caption)
             except Exception:
                 log.exception("could not answer with a voice message")
 
@@ -364,8 +365,11 @@ class Voice:
         names = ", ".join(self.bot._subdirs()[:40])
         return f"Oye Claude, haz commit y push, mira el deploy, los tests, el bug, la rama main. Proyectos: {names}."
 
-    async def on_note(self, key: Key, path: Path, msg_id: int) -> bool:
+    async def on_note(self, key: Key, path: Path, msg_id: int, caption: str = "") -> bool:
         """A voice message in the topic; False if it could not be understood."""
+        if caption.startswith(MARK):
+            await self._on_app(key, path, msg_id, caption)
+            return True
         try:
             text, lang = await self.speech.transcribe(path, self.vocabulary())
         except Exception:
@@ -480,102 +484,82 @@ class Voice:
         await self.bot._set_cwd(key, name)
         return key
 
-    async def on_app(self, chat_id: int, project: str, path: Path) -> str | None:
-        """Something said to the app. Returns the project to go to, when that is what it asks for."""
-        key = self.topic(chat_id, project) if project else None
+    async def _on_app(self, key: Key, path: Path, msg_id: int, caption: str) -> None:
+        """Something the hands-free app heard: to Claude, to the bot, or not meant for either."""
         try:
             text, lang = await self.speech.transcribe(path, self.vocabulary())
         except Exception:
             log.exception("transcription failed")
-            self.app.say(TEXTS["es"]["failed"], "es")
-            return None
+            self.modes[key] = APP
+            self._say(key, "failed")
+            return
         said = norm(text)
-        if not said:
-            return None
-        t = TEXTS.get(lang if len(said.split()) > 2 else self.langs.get(key, lang), TEXTS["en"])
         # Passengers and the radio also talk: after a silence it answers only to its name.
         called = CALLED.match(said)
-        busy = key is not None and ((s := self.bot.sessions.get(key)) and s.busy or key in self.asks)
-        asleep = self._quiet or (time.monotonic() - self._heard_at > QUIET and not busy)
-        if asleep and not called:
+        sess = self.bot.sessions.get(key)
+        busy = (sess and sess.busy) or key in self.asks
+        asleep = caption == QUIET or (caption == UNSURE and not busy)
+        if not said or (asleep and not called):
             log.info("the app heard something not meant for it")
-            self.app.ignored()
-            return None
-        self._quiet, self._heard_at = False, time.monotonic()
-        self.app.heard(text)
+            path.unlink(missing_ok=True)
+            try:
+                await self.bot.app.bot.delete_message(key[0], msg_id)
+            except TelegramError as e:  # not an admin who can
+                log.debug("could not delete what the app heard: %s", e)
+            return
+        self.modes[key] = APP
+        self._ever.add(key)
+        # The app takes this line as the sign that it was heard.
+        await self.bot._output(key).send_html(f"🎙 <i>{esc(text)}</i>", silent=True)
+        t = TEXTS.get(lang if len(said.split()) > 2 else self.langs.get(key, lang), TEXTS["en"])
         if called and called.end() >= len(said):
-            self.app.say(t["awake"], lang)
-            return None
+            self.say(key, t["awake"], lang)
+            return
         command = said[called.end():] if called else said
         for name, pattern in COMMANDS:
             found = pattern.fullmatch(command)
             if not found or (name == "project" and not GO.match(command)):
                 continue
-            if name == "project":
-                target = find_project(found["name"], self.bot._subdirs())
-                if not target:
-                    self.app.say(t["no_project"], lang)
-                return target
-            await self._command(name, key, t, lang)
-            return None
-        if key is None:
-            if not project:
-                self.app.say(t["no_project"], lang)
-                return None
-            key = await self.open_topic(chat_id, project)
-        msg_id = await self.bot._output(key).send_html(f"🎙 <b>{esc(text)}</b>", silent=True)
-        await self.heard(key, text, lang, [msg_id] if msg_id else [], APP)
-        return None
+            if name != "project":
+                await self._command(name, key, t, lang)
+            elif target := find_project(found["name"], self.bot._subdirs()):
+                await self._go(key, target, lang)
+            else:
+                self.say(key, t["no_project"], lang)
+            return
+        await self.heard(key, text, lang, [msg_id], APP)
 
-    async def _command(self, name: str, key: Key | None, t: dict[str, str], lang: str) -> None:
-        sess = self.bot.sessions.get(key) if key else None
+    async def _command(self, name: str, key: Key, t: dict[str, str], lang: str) -> None:
+        sess = self.bot.sessions.get(key)
         if name == "projects":
             answer = t["projects"].format(names=", ".join(self.bot._subdirs()))
         elif name == "quiet":
-            answer, self._quiet = t["asleep"], True
+            self.say(key, t["asleep"], lang, HUSHED)
+            return
         elif name == "repeat":
             answer = self._last.get(key) or t["idle"]
         elif name == "stop":
-            answer = t["stopped" if key and await self.bot._stop(key) else "nothing"]
+            answer = t["stopped" if await self.bot._stop(key) else "nothing"]
         elif name == "new":
-            if key:
-                await self.bot._new(key)
+            await self.bot._new(key)
             answer = t["new"]
         else:
             answer = t["waiting" if sess and sess.waiting else "working" if sess and sess.busy else "idle"]
-        self.app.say(answer, lang)
+        self.say(key, answer, lang)
 
-    def entered(self, chat_id: int, project: str) -> None:
-        """The app is now in this project: it says so, and the question waiting there, if any."""
-        self._heard_at = time.monotonic()
-        key = self.topic(chat_id, project)
-        t = TEXTS.get(self.langs.get(key, "es"), TEXTS["en"])
-        self.app.say(t["project"].format(name=project), self.langs.get(key, "es"))
-        if key is None:
-            return
-        self.modes[key] = APP
-        self._ever.add(key)
-        if (ask := self.asks.get(key)) and self._live(key, ask):
-            self.say(key, ask.question(t))
-
-    def left(self, chat_id: int, project: str) -> None:
-        """The app went to another project, or was turned off."""
-        if (key := self.topic(chat_id, project)) and self.modes.get(key) == APP:
+    async def _go(self, key: Key, project: str, lang: str) -> None:
+        """Takes the app to another project, and asks the question waiting there, if any."""
+        there = await self.open_topic(key[0], project)
+        if there != key:
             self.typed(key)
-
-    def state(self, chat_id: int, project: str) -> str:
-        key = self.topic(chat_id, project) if project else None
-        sess = self.bot.sessions.get(key) if key else None
-        if key in self.asks and self._live(key, self.asks[key]) or (sess and sess.waiting):
-            return "waiting"
-        return "working" if sess and sess.busy else "quiet" if self._quiet else "idle"
+        self.modes[there] = APP
+        self._ever.add(there)
+        self.langs.setdefault(there, lang)
+        self.say(there, self._t(there)["project"].format(name=project), mark=HERE)
+        if (ask := self.asks.get(there)) and self._live(there, ask):
+            self.say(there, ask.question(self._t(there)))
 
     async def close(self) -> None:
         for task in self._tasks:
             task.cancel()
         self.speech.close()
-        if self.app:
-            try:
-                await self.app.stop()
-            except (OSError, TelegramError):
-                log.exception("stopping the app's server failed")

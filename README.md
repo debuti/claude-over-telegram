@@ -123,8 +123,6 @@ project folder's containers get, in [`projects.toml`](#per-project-settings-proj
 | `SANDBOX_BASH`     | `false`    | Without Docker: confine Bash writes to the workdir too          |
 | `CLAUDE_CLI_PATH`  | (bundled)  | Use this `claude` binary instead of the one bundled with the SDK |
 | `VOICE_MODEL`      | `small`    | Whisper model that transcribes speech (see [Voice](#voice)) |
-| `VOICE_URL`        | (none)     | Public `wss://` address of the hands-free app's server; without it there is none |
-| `VOICE_LISTEN`     | `127.0.0.1:8790` | Where that server listens, behind your HTTPS proxy or tunnel |
 | `STATE_DIR`        | `./state`  | Where sessions, lock, pid and log files live                    |
 | `PROJECTS_FILE`    | `./projects.toml` | Per-folder settings (below)                              |
 | `SECRETS_FILE`     | `~/.config/cot/secrets.env` | Values of the variables `projects.toml` hands to containers |
@@ -297,7 +295,7 @@ turns it off.
 | `/usagechart` | The weekly limits as a chart: x the week from its reset, one line per week of the last month, this one in intense red and the older ones fading. `/usagechart session [days]`: the 5-hour session over the last days (7). Every reading is kept in `state/usage_history.jsonl`, at most one each 4 minutes, and kept for good (~70 KB a day) for later uses |
 | `/login`   | Renew Claude's login from Telegram                   |
 | `/tldr`    | Shows the project's `TLDR.md`, kept by Claude       |
-| `/voice`   | How voice stands; `pair` gives the hands-free app its code, `off` cuts it off |
+| `/voice`   | How to talk with Claude by voice, or how to turn it on     |
 | `/server`  | Machine health: load, CPU, memory, disk, busiest processes |
 | `/…`       | Anything else is passed to Claude (e.g. `/compact`)  |
 
@@ -344,17 +342,24 @@ transcribes and Piper speaks, both on the bot's machine and CPU, in Spanish and 
   answers in text plus a voice note with a short spoken version. Permission requests are asked aloud:
   answer "yes" or "no" with another note; delicate ones (pushing, deleting…) ask for "confirm".
 - **Hands-free app** (`android/`, Android 12+). It listens, notices when you stop talking, sends the
-  clip and reads the answer with the phone's own voice; talk over it to interrupt. It goes on with the
-  screen off, and through dead zones: what you said meanwhile is sent later. By voice you can also
-  switch project, ask how it is going, stop the task, or say "silence" (then "hey Claude" to go on).
+  clip and plays the answer; talk over it to interrupt. It goes on with the screen off, and through
+  dead zones: what you said meanwhile is sent later. By voice you can also switch project, ask how it
+  is going, stop the task, or say "silence" (then "hey Claude" to go on). It works over Telegram, with
+  no server or open port: it logs in with your account and sends and plays the voice messages of your
+  group with the bot for you, so all it says and hears is in the topic too.
 
 To set the app up:
 
-1. Give its server an HTTPS address: a reverse proxy or tunnel (Cloudflare Tunnel, Tailscale…) to
-   `VOICE_LISTEN`, WebSockets allowed. Set `VOICE_URL=wss://that.address` and restart the bot.
-2. Build it with JDK 17+, the Android SDK and Gradle 9.6: `cd android && gradle assembleRelease`.
-   It is signed with your debug key (`~/.android/debug.keystore`); install the APK by hand.
-3. Send `/voice pair` to the bot, copy the code and paste it in the app.
+1. Build Telegram's library ([TDLib](https://github.com/tdlib/td)) from its source, about an hour with
+   Docker, once: `cd android && docker build --output app/src/main/jniLibs tdlib`.
+2. Build the app with JDK 17+, the Android SDK and Gradle 9.6: `gradle assembleRelease`. It is signed
+   with your debug key (`~/.android/debug.keystore`); install the APK by hand.
+3. Get your own api_id and api_hash at [my.telegram.org](https://my.telegram.org) ("API development
+   tools"): Telegram asks every app that logs in for them. Type them in the app, then your phone number
+   and the code Telegram sends you, and pick the group you share with the bot.
+
+It needs the bot in a group with topics, as an admin that can delete messages: it removes the clips
+that turn out to be noise or not meant for it.
 
 On **Android Auto** it shows as a media app: play listens, pause mutes, and the list is your projects.
 As it doesn't come from Google Play, turn on Android Auto's developer mode (its settings, ten taps on
@@ -601,9 +606,9 @@ Read this before exposing the bot to anyone but yourself.
 - **What you send goes through Telegram.** Messages, files and Claude's
   replies (code included) are stored on Telegram's servers like any other
   chat. Bot chats are not end-to-end encrypted.
-- **The hands-free app's code is as good as your account.** Whoever has it can talk to Claude as you.
-  The bot keeps only its hash; `/voice off` revokes it. Its server is off until `VOICE_URL` is set
-  and a phone is paired.
+- **The hands-free app holds a session of your whole Telegram account**, not only of the bot's chat.
+  It is kept in the app's private storage, out of backups, and only talks to Telegram. If you lose the
+  phone, end it from Telegram: Settings, Devices.
 - **Permission modes still apply.** In `default` mode every risky action asks
   for your OK; `auto` and `bypassPermissions` don't. With either, keep
   `SANDBOX_DOCKER` on, or turn on `SANDBOX_BASH` (see [Confinement](#confinement)).
@@ -654,8 +659,8 @@ Issues and pull requests are welcome. The code is small:
 | `cot/costguard.py`   | What the next message costs: cache TTL, cold/warm estimates |
 | `cot/triage.py`      | Haiku decides where a message to a cold conversation goes |
 | `cot/uploads.py`, `cot/tg_tools.py` | Files from and to Telegram                  |
-| `cot/voice.py`, `cot/speech.py`, `cot/voiceapp.py` | Talking: what is said and understood, the local models, the app's server |
-| `android/`           | The hands-free app                                         |
+| `cot/voice.py`, `cot/speech.py` | Talking: what is said and understood, the local models |
+| `android/`           | The hands-free app, a small Telegram client                |
 | `cot/store.py`, `cot/config.py`     | Saved conversations, settings               |
 | `claude-for-inner-agents.md` | What every conversation's Claude is told about the bot, added to its system prompt; its Docker section only in a container |
 
