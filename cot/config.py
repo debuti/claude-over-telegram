@@ -36,6 +36,9 @@ class Config:
     limit_reserve: bool  # near a plan limit, keep its last bit for keep-alives until it resets
     topic_titles: bool  # keep each topic's name showing its status
     live_usage: float  # seconds between updates of the plan usage kept in General while Claude sleeps; 0: off
+    voice_model: str  # Whisper's size, for voice messages
+    voice_url: str  # wss:// address the hands-free app reaches the bot at; empty: no app
+    voice_listen: str  # host:port the app's server listens on, behind that address
 
 
 def _limits(spec: str, cpus: str, memory: str) -> dict[str, tuple[str, str]]:
@@ -112,4 +115,7 @@ def load(workdir: Path) -> Config:
         limit_reserve=os.environ.get("LIMIT_RESERVE", "true").lower() in ("1", "true", "yes"),
         topic_titles=os.environ.get("TOPIC_TITLES", "true").lower() in ("1", "true", "yes"),
         live_usage=max(float(os.environ.get("LIVE_USAGE_MINUTES") or 5), 0) * 60,
+        voice_model=os.environ.get("VOICE_MODEL") or "small",
+        voice_url=(os.environ.get("VOICE_URL") or "").strip().rstrip("/"),
+        voice_listen=os.environ.get("VOICE_LISTEN") or "127.0.0.1:8790",
     )

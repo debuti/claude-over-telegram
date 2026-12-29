@@ -1,0 +1,4 @@
+# Optional: voice messages and the hands-free app (needs ffmpeg on the host too).
+faster-whisper==1.2.1
+piper-tts==1.9.3
+aiohttp==3.14.5

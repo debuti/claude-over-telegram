@@ -10,7 +10,6 @@ import subprocess
 import sys
 import time
 from datetime import datetime, timezone
-from html import escape
 from pathlib import Path
 
 from telegram import BotCommand, InlineKeyboardButton, InlineKeyboardMarkup, Update
@@ -34,6 +33,7 @@ from . import (
     outages,
     permissions,
     server,
+    speech,
     tg_tools,
     titles,
     triage,
@@ -41,6 +41,7 @@ from . import (
     usage,
     usagehist,
     usagelog,
+    voice,
 )
 from .config import REPO_DIR, Config
 from .output import TelegramOutput
@@ -88,6 +89,7 @@ COMMANDS = [
     ("cost", "estimated cost of this conversation"),
     ("usage", "plan usage limits (5-hour and weekly)"),
     ("usagechart", "weekly limits week by week, as a chart (/usagechart session: the 5-hour one)"),
+    ("voice", "talk instead of typing: voice messages and the hands-free app"),
     ("login", "renew Claude's login from here"),
     ("server", "load of the machine the bot runs on"),
     ("restart", "restart the bot (takes up a git pull); /restart idle: once no Claude is working or talked to"),
@@ -336,6 +338,8 @@ def newer_version(repo: Path) -> str | None:
 
 
 class Bot:
+    voice: "voice.Voice | None" = None  # None: the speech packages aren't installed
+
     def __init__(self, cfg: Config, cli_path: str | None, cli_env: dict[str, str], images: dict[str, str]):
         self.cfg = cfg
         self.cli_path = cli_path
@@ -377,6 +381,14 @@ class Bot:
         self._outage_task: asyncio.Task | None = None
         self._outage_tried = 0.0
         self.usage_log = usagelog.UsageLog(cfg.state_dir / "usage.jsonl", cfg.cli_path or container.bundled_cli())
+        if speech.available():
+            self.voice = voice.Voice(self, cfg.state_dir / "voice", cfg.voice_model)
+            if cfg.voice_url:
+                from . import voiceapp  # needs aiohttp, optional too
+
+                self.voice.app = voiceapp.VoiceApp(
+                    self.voice, cfg.state_dir / "voice" / "app.json", cfg.voice_listen, cfg.voice_url
+                )
         self.app = (
             Application.builder()
             .token(cfg.telegram_token)
@@ -422,6 +434,7 @@ class Bot:
         self.app.add_handler(CommandHandler("tldr", self._cmd_tldr, filters=allowed))
         self.app.add_handler(CommandHandler("usage", self._cmd_usage, filters=allowed))
         self.app.add_handler(CommandHandler("usagechart", self._cmd_usagechart, filters=allowed))
+        self.app.add_handler(CommandHandler("voice", self._cmd_voice, filters=allowed))
         self.app.add_handler(CommandHandler("login", self._cmd_login, filters=allowed))
         self.app.add_handler(CommandHandler("server", self._cmd_server, filters=allowed))
         self.app.add_handler(CallbackQueryHandler(self._on_button))
@@ -505,7 +518,13 @@ class Bot:
         sess = self.sessions.get(key)
         if sess:
             return sess.out
-        return TelegramOutput(self.app.bot, *key, Path(self._state(key).cwd))
+        return self._new_output(key, Path(self._state(key).cwd))
+
+    def _new_output(self, key: Key, cwd: Path) -> TelegramOutput:
+        out = TelegramOutput(self.app.bot, *key, cwd)
+        if self.voice:
+            out.listener = self.voice.listener(key)
+        return out
 
     def _where(self, key: Key) -> str:
         return self._rel(self._state(key).cwd) if self._assigned(key) else "no folder yet (/cwd)"
@@ -561,7 +580,7 @@ class Bot:
         if sess:
             return sess
         state = self._state(key)
-        out = TelegramOutput(self.app.bot, *key, Path(state.cwd))
+        out = self._new_output(key, Path(state.cwd))
         out.tools = state.tools
         sess = Session(
             state,
@@ -1437,6 +1456,8 @@ class Bot:
             log.info("message %s edited (%s)", msg.message_id, "same text, ignored" if unchanged else "text changed")
         if unchanged:
             return
+        if self.voice:
+            self.voice.typed(self._key(update))
         await self._submit(self._key(update), msg.text, [msg.message_id])
 
     async def _on_file(self, update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
@@ -1455,6 +1476,10 @@ class Bot:
             log.exception("upload failed")
             await self._output(key).notice(f"⚠️ Could not save the file: {e}")
             return
+        if msg.voice and self.voice:
+            if await self.voice.on_note(key, Path(self._state(key).cwd) / uploads.path_in(line), msg.message_id):
+                return
+            await self._output(key).notice("⚠️ Could not understand the voice message; Claude gets it as a file")
         if msg.voice or msg.audio:
             line += " (you cannot listen to audio; tell the user if you need a transcript)"
         if msg.media_group_id:
@@ -1500,6 +1525,11 @@ class Bot:
             if state.held and self._assigned(key) and not limit and not state.login_lost_at:
                 await self._ask_hold(key)
         self._alarm_task = asyncio.create_task(self._alarm_loop())
+        if self.voice and self.voice.app:
+            try:
+                await self.voice.app.start()
+            except OSError:
+                log.exception("the voice app's server could not start")
 
     async def _cmd_restart(self, update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
         """/restart [now]: the bot starts again, as at its daily restart; with Claude working, only with now."""
@@ -1614,7 +1644,7 @@ class Bot:
             names = [self._state(key).title or Path(self._state(key).cwd).name for key in self._picked_models()[old]]
             text = (
                 f"🧠 <b>{MODELS[new.removesuffix('[1m]')]}</b> is out, and these conversations are set to "
-                f"{escape(MODELS.get(old, old))}: {escape(', '.join(names))}.\n"
+                f"{esc(MODELS.get(old, old))}: {esc(', '.join(names))}.\n"
                 "Change them? Each one's next message sends its context again, without the prompt cache."
             )
             buttons = InlineKeyboardMarkup([[
@@ -2359,7 +2389,10 @@ class Bot:
         await sess.out.notice(f"🔐 Permission mode: {mode}")
 
     async def _cmd_stop(self, update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
-        key = self._key(update)
+        await self._stop(self._key(update))
+
+    async def _stop(self, key: Key) -> bool:
+        """Interrupts Claude and drops what waits for it; False if there was nothing to stop."""
         sess = self.sessions.get(key)
         running, dropped = await sess.stop() if sess else (False, 0)
         state = self._state(key)
@@ -2381,6 +2414,35 @@ class Bot:
             await self._output(key).notice(msg)
         elif dropped:
             await self._output(key).notice(f"Dropped {dropped} queued message(s)")
+        return bool(running or dropped or cut)
+
+    async def _cmd_voice(self, update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
+        """/voice: how to talk with Claude; /voice pair gives the hands-free app its code, /voice off cuts it off."""
+        key = self._key(update)
+        out = self._output(key)
+        if not self.voice:
+            await out.notice("Voice is not installed: pip install -r requirements-voice.txt, then restart the bot")
+            return
+        app, arg = self.voice.app, (ctx.args or [""])[0].lower()
+        if arg in ("pair", "off") and not app:
+            await out.notice("The hands-free app needs VOICE_URL set (see the README)")
+        elif arg == "pair":
+            code = await app.pair(key[0])
+            await out.send_html(
+                "🚗 Tap the code to copy it, and paste it in the app. Whoever has it can talk to Claude as you: "
+                f"delete this message afterwards. The previous code no longer works.\n\n<code>{esc(code)}</code>"
+            )
+        elif arg == "off":
+            await app.unpair()
+            await out.notice("🚗 The hands-free app is cut off; /voice pair gives it a new code")
+        else:
+            status = "not set up (VOICE_URL)" if not app else "connected" if app.connected else (
+                "paired, not connected" if app.paired else "no phone paired: /voice pair"
+            )
+            await out.notice(
+                "🎙 Send a voice message and Claude answers with another; type to go back to text.\n"
+                f"🚗 Hands-free app: {status}"
+            )
 
     async def _cmd_model(self, update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
         key = self._key(update)
@@ -2830,5 +2892,7 @@ class Bot:
     async def _shutdown(self, app: Application) -> None:
         if self._alarm_task:
             self._alarm_task.cancel()
+        if self.voice:
+            await self.voice.close()
         for sess in self.sessions.values():
             await sess.close()

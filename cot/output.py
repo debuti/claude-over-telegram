@@ -40,6 +40,7 @@ class TelegramOutput:
         self._flush_task: asyncio.Task | None = None
         self._flush_lock = asyncio.Lock()
         self._last: tuple[int, str] | None = None  # the latest message note() can add to
+        self.listener = None  # voice.Listener: what is said here may have to be said aloud
 
     # --- low level --------------------------------------------------------
 
@@ -89,6 +90,8 @@ class TelegramOutput:
             return None
         if not reply_markup:  # those with buttons get edited by whoever handles the button
             self._last = (msg.message_id, text)
+        elif self.listener:
+            self.listener.buttons(msg.message_id, text, reply_markup)
         return msg.message_id
 
     async def send_file(self, name: str, content: str, caption: str = "") -> None:
@@ -104,6 +107,10 @@ class TelegramOutput:
             )
         except TelegramError:
             log.exception("send_document failed")
+
+    async def send_voice(self, audio: bytes) -> None:
+        """A voice message, from OGG/Opus."""
+        await self._call(self.bot.send_voice, self.chat_id, voice=audio, message_thread_id=self.thread_id)
 
     async def send_path(self, path: Path, caption: str = "") -> None:
         """Send a local file; images small enough are shown as photos."""
@@ -184,6 +191,8 @@ class TelegramOutput:
 
     async def text(self, md: str) -> None:
         await self._close_activity()
+        if self.listener:
+            md = await self.listener.text(md)
         for part in markdown_to_html(md):
             await self.send_html(part)
 
@@ -214,6 +223,8 @@ class TelegramOutput:
     async def notice(self, text: str) -> None:
         """A short plain-text status line from the bot itself."""
         await self._close_activity()
+        if self.listener:
+            self.listener.notice(text)
         await self.send_html(esc(text))
 
     async def note(self, text: str) -> None:
@@ -243,3 +254,5 @@ class TelegramOutput:
 
     async def end_turn(self) -> None:
         await self._close_activity()
+        if self.listener:
+            self.listener.end_turn()

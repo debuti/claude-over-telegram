@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- The emulator reaches a test server at ws://10.0.2.2. -->
+    <application android:usesCleartextTraffic="true">
+        <receiver android:name=".CarRemote" android:exported="true" android:permission="android.permission.DUMP" />
+    </application>
+</manifest>

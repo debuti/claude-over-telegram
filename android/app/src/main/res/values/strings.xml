@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Claude voice</string>
+    <string name="start">Start talking</string>
+    <string name="end">End</string>
+    <string name="mute">Mute</string>
+    <string name="unmute">Unmute</string>
+    <string name="stop_task">Stop the task</string>
+    <string name="project">Project</string>
+    <string name="paste_code">Paste the code of /voice pair</string>
+    <string name="bad_code">The clipboard holds no pairing code. Send /voice pair to the bot and copy it.</string>
+    <string name="paired">Paired</string>
+    <string name="mic_car">Use the car\'s microphone (like a call)</string>
+    <string name="need_mic">Without the microphone there is nothing to do here.</string>
+    <string name="s_off">Off</string>
+    <string name="s_connecting">Connecting…</string>
+    <string name="s_idle">Listening</string>
+    <string name="s_hearing">I hear you…</string>
+    <string name="s_working">Claude is working</string>
+    <string name="s_waiting">Waiting for your answer</string>
+    <string name="s_speaking">Speaking</string>
+    <string name="s_quiet">Quiet: say “hey Claude”</string>
+    <string name="s_muted">Muted</string>
+    <string name="s_paused">Paused by another app</string>
+    <string name="s_phone">Start it on the phone first</string>
+    <string name="s_refused">Code refused: pair again</string>
+    <string name="say_offline">No connection. What you say will go when it is back.</string>
+    <string name="say_online">Connected again.</string>
+    <string name="say_refused">The code no longer works. Pair the app again.</string>
+</resources>

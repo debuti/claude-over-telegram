@@ -20,6 +20,8 @@ and only the Telegram users you allow can talk to it.
 - Permission requests as ✅ Allow / ❌ Deny / ♾️ Always buttons.
 - Several conversations at once, one per Telegram topic, each in its own project folder.
 - Send photos and files to Claude; Claude can send files back.
+- Talk instead of typing: voice notes answered with voice, and a hands-free Android app
+  for the car, also on Android Auto's screen (see [Voice](#voice)). Speech stays on your machine.
 - Writes confined to the workdir (and optionally Bash too, through a sandbox).
 - `/usage` shows your plan limits, `/cost` the API-price estimate of a conversation.
   The bot asks the usage endpoint at most every few seconds for all its uses together;
@@ -120,6 +122,9 @@ project folder's containers get, in [`projects.toml`](#per-project-settings-proj
 | `DOCKER_ANDROID_LIMITS` | `4:8g` | At least these `cpus:memory` for folders on the Android image (/image), for the emulator |
 | `SANDBOX_BASH`     | `false`    | Without Docker: confine Bash writes to the workdir too          |
 | `CLAUDE_CLI_PATH`  | (bundled)  | Use this `claude` binary instead of the one bundled with the SDK |
+| `VOICE_MODEL`      | `small`    | Whisper model that transcribes speech (see [Voice](#voice)) |
+| `VOICE_URL`        | (none)     | Public `wss://` address of the hands-free app's server; without it there is none |
+| `VOICE_LISTEN`     | `127.0.0.1:8790` | Where that server listens, behind your HTTPS proxy or tunnel |
 | `STATE_DIR`        | `./state`  | Where sessions, lock, pid and log files live                    |
 | `PROJECTS_FILE`    | `./projects.toml` | Per-folder settings (below)                              |
 | `SECRETS_FILE`     | `~/.config/cot/secrets.env` | Values of the variables `projects.toml` hands to containers |
@@ -292,6 +297,7 @@ turns it off.
 | `/usagechart` | The weekly limits as a chart: x the week from its reset, one line per week of the last month, this one in intense red and the older ones fading. `/usagechart session [days]`: the 5-hour session over the last days (7). Every reading is kept in `state/usage_history.jsonl`, at most one each 4 minutes, and kept for good (~70 KB a day) for later uses |
 | `/login`   | Renew Claude's login from Telegram                   |
 | `/tldr`    | Shows the project's `TLDR.md`, kept by Claude       |
+| `/voice`   | How voice stands; `pair` gives the hands-free app its code, `off` cuts it off |
 | `/server`  | Machine health: load, CPU, memory, disk, busiest processes |
 | `/…`       | Anything else is passed to Claude (e.g. `/compact`)  |
 
@@ -327,6 +333,35 @@ message. The Bot API caps downloads at 20 MB.
 
 Claude can send you files too (images show inline), through a `send_file`
 tool the bot gives it. Just ask: "send me the build log".
+
+## Voice
+
+Optional: `.venv/bin/pip install -r requirements-voice.txt` (needs `ffmpeg`) and restart. Whisper
+transcribes and Piper speaks, both on the bot's machine and CPU, in Spanish and English; the models
+(about 600 MB) are downloaded on first use and leave memory after 15 idle minutes.
+
+- **Voice notes.** Send one to a topic: the bot shows what it understood, Claude works on it, and
+  answers in text plus a voice note with a short spoken version. Permission requests are asked aloud:
+  answer "yes" or "no" with another note; delicate ones (pushing, deleting…) ask for "confirm".
+- **Hands-free app** (`android/`, Android 12+). It listens, notices when you stop talking, sends the
+  clip and reads the answer with the phone's own voice; talk over it to interrupt. It goes on with the
+  screen off, and through dead zones: what you said meanwhile is sent later. By voice you can also
+  switch project, ask how it is going, stop the task, or say "silence" (then "hey Claude" to go on).
+
+To set the app up:
+
+1. Give its server an HTTPS address: a reverse proxy or tunnel (Cloudflare Tunnel, Tailscale…) to
+   `VOICE_LISTEN`, WebSockets allowed. Set `VOICE_URL=wss://that.address` and restart the bot.
+2. Build it with JDK 17+, the Android SDK and Gradle 9.6: `cd android && gradle assembleRelease`.
+   It is signed with your debug key (`~/.android/debug.keystore`); install the APK by hand.
+3. Send `/voice pair` to the bot, copy the code and paste it in the app.
+
+On **Android Auto** it shows as a media app: play listens, pause mutes, and the list is your projects.
+As it doesn't come from Google Play, turn on Android Auto's developer mode (its settings, ten taps on
+the version) and, there, "Unknown sources". Press "Start talking" on the phone before driving off:
+Android doesn't let an app turn the microphone on from the car's screen.
+
+The app carries [Silero VAD](https://github.com/snakers4/silero-vad) (MIT) to tell speech from noise.
 
 ## Past conversations
 
@@ -566,6 +601,9 @@ Read this before exposing the bot to anyone but yourself.
 - **What you send goes through Telegram.** Messages, files and Claude's
   replies (code included) are stored on Telegram's servers like any other
   chat. Bot chats are not end-to-end encrypted.
+- **The hands-free app's code is as good as your account.** Whoever has it can talk to Claude as you.
+  The bot keeps only its hash; `/voice off` revokes it. Its server is off until `VOICE_URL` is set
+  and a phone is paired.
 - **Permission modes still apply.** In `default` mode every risky action asks
   for your OK; `auto` and `bypassPermissions` don't. With either, keep
   `SANDBOX_DOCKER` on, or turn on `SANDBOX_BASH` (see [Confinement](#confinement)).
@@ -616,6 +654,8 @@ Issues and pull requests are welcome. The code is small:
 | `cot/costguard.py`   | What the next message costs: cache TTL, cold/warm estimates |
 | `cot/triage.py`      | Haiku decides where a message to a cold conversation goes |
 | `cot/uploads.py`, `cot/tg_tools.py` | Files from and to Telegram                  |
+| `cot/voice.py`, `cot/speech.py`, `cot/voiceapp.py` | Talking: what is said and understood, the local models, the app's server |
+| `android/`           | The hands-free app                                         |
 | `cot/store.py`, `cot/config.py`     | Saved conversations, settings               |
 | `claude-for-inner-agents.md` | What every conversation's Claude is told about the bot, added to its system prompt; its Docker section only in a container |
 
@@ -623,10 +663,6 @@ Run `ruff check .` and `pytest` (`pip install pytest pytest-asyncio`) before sen
 changes; CI runs both on Python 3.11 and 3.13. `COT_DEBUG_TTL_SECONDS` makes the bot
 assume a shorter cache lifetime (Claude's own is untouched), to try out what depends
 on it in minutes.
-
-## Ideas for later
-
-- Local voice-note transcription (e.g. whisper), so no Claude tokens are spent on it.
 
 ## License
 

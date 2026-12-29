@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Claude voz</string>
+    <string name="start">Empezar a hablar</string>
+    <string name="end">Terminar</string>
+    <string name="mute">Silenciar micro</string>
+    <string name="unmute">Activar micro</string>
+    <string name="stop_task">Parar la tarea</string>
+    <string name="project">Proyecto</string>
+    <string name="paste_code">Pegar el código de /voice pair</string>
+    <string name="bad_code">No hay un código copiado. Manda /voice pair al bot y cópialo.</string>
+    <string name="paired">Emparejado</string>
+    <string name="mic_car">Usar el micrófono del coche (como una llamada)</string>
+    <string name="need_mic">Sin el micrófono no hay nada que hacer aquí.</string>
+    <string name="s_off">Apagado</string>
+    <string name="s_connecting">Conectando…</string>
+    <string name="s_idle">Escuchando</string>
+    <string name="s_hearing">Te oigo…</string>
+    <string name="s_working">Claude está trabajando</string>
+    <string name="s_waiting">Espera tu respuesta</string>
+    <string name="s_speaking">Hablando</string>
+    <string name="s_quiet">Callado: di «oye Claude»</string>
+    <string name="s_muted">Micro silenciado</string>
+    <string name="s_paused">En pausa por otra app</string>
+    <string name="s_phone">Empieza primero en el móvil</string>
+    <string name="s_refused">Código rechazado: empareja otra vez</string>
+    <string name="say_offline">Sin conexión. Lo que digas saldrá cuando vuelva.</string>
+    <string name="say_online">Conectado de nuevo.</string>
+    <string name="say_refused">El código ya no vale. Empareja la app otra vez.</string>
+</resources>

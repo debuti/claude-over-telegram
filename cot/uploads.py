@@ -63,6 +63,11 @@ async def save(msg: Message, workdir: Path) -> str:
     return f"[The user sent a file: {path.relative_to(workdir)} ({kind or 'unknown type'}, {_kb(att.file_size)})]"
 
 
+def path_in(line: str) -> str:
+    """The file, relative to the workdir, that a line of save() talks about."""
+    return line.partition(": ")[2].rpartition(" (")[0]
+
+
 class AlbumCollector:
     """Groups the items of a Telegram album (same media_group_id) into one turn."""
 
