@@ -20,6 +20,7 @@ from claude_agent_sdk import (
 )
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup
 
+from . import presses
 from .output import TelegramOutput
 from .render import TG_LIMIT, esc, tool_line
 
@@ -164,15 +165,19 @@ async def _mark(out: TelegramOutput, pending: Pending | None, choice: str) -> No
     """Replace the buttons with the outcome."""
     if not pending or pending.message_id is None:
         return
-    try:
-        await out.bot.edit_message_text(
-            f"{pending.text}\n\n<b>{OUTCOME[choice]}</b>"[:4096],
-            chat_id=out.chat_id,
-            message_id=pending.message_id,
-            parse_mode="HTML",
-        )
-    except Exception as e:  # message too old, unchanged, ...
-        log.warning("could not update permission message: %s", e)
+    where = dict(chat_id=out.chat_id, message_id=pending.message_id)
+    await presses.edit(
+        (out.chat_id, pending.message_id),
+        lambda: out.bot.edit_message_text(
+            f"{pending.text}\n\n<b>{OUTCOME[choice]}</b>"[:4096], parse_mode="HTML", **where
+        ),
+        fallback=lambda: out.bot.edit_message_reply_markup(reply_markup=None, **where),
+    )
+
+
+def is_open(req_id: str) -> bool:
+    pending = PENDING.get(req_id)
+    return pending is not None and not pending.future.done()
 
 
 async def resolve(out: TelegramOutput, req_id: str, choice: str) -> bool:

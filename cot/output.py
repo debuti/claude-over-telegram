@@ -51,6 +51,7 @@ class TelegramOutput:
             try:
                 return await fn(*args, **kwargs)
             except RetryAfter as e:
+                log.info("Telegram %s: flood control, again in %s s", fn.__name__, e.retry_after)
                 await asyncio.sleep(e.retry_after + 0.5)
             except BadRequest:
                 raise

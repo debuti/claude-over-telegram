@@ -24,7 +24,7 @@ from typing import TYPE_CHECKING
 from telegram import InlineKeyboardMarkup
 from telegram.error import TelegramError
 
-from . import permissions
+from . import permissions, presses
 from .render import esc, html_to_plain
 from .speech import Speech
 from .store import Key
@@ -245,7 +245,9 @@ class Tap:
 
     def __init__(self, bot, key: Key, ask: Ask, data: str):
         self._bot, self._key, self._ask, self.data = bot, key, ask, data
-        self.message = SimpleNamespace(reply_markup=ask.markup, text_html=ask.html)
+        self.message = SimpleNamespace(
+            reply_markup=ask.markup, text_html=ask.html, chat=SimpleNamespace(id=key[0]), message_id=ask.msg_id
+        )
 
     async def answer(self, text: str | None = None) -> None:
         pass
@@ -452,7 +454,7 @@ class Voice:
         self.asks.pop(key, None)
         data = ask.actions[action]
         kind, _, rest = data.partition(":")
-        tap = Tap(self.bot.app.bot, key, ask, data)
+        tap = presses.Press(Tap(self.bot.app.bot, key, ask, data))
         if kind == "perm":
             req_id, _, choice = rest.partition(":")
             if not await permissions.resolve(self.bot._output(key), req_id, choice):

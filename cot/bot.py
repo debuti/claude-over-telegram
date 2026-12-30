@@ -32,6 +32,7 @@ from . import (
     login,
     outages,
     permissions,
+    presses,
     server,
     speech,
     tg_tools,
@@ -788,12 +789,14 @@ class Bot:
             await query.answer("This request is no longer active")
             await query.edit_message_reply_markup(None)
             return
-        await query.answer()
+        # Before anything that waits: a second press finds it taken.
         state.agent_sends.remove(item)
         self.store.put(key, state)
+        await query.answer()
         names, sender, text = item["to"], item["sender"], item["text"]
         report, failed = [], []
         if choice == permissions.ALLOW:
+            await query.edit_message_reply_markup(None)  # delivering may take a while
             topics = self._agent_topics(key)
             for name in names:
                 try:
@@ -805,12 +808,9 @@ class Bot:
                     failed.append(f"{name}: not sent ({e})")
         outcome = f"<b>{permissions.OUTCOME[choice]}</b>"
         lines = "\n".join(report + failed)
-        try:
-            await query.edit_message_text(
-                f"{item['html']}\n\n{outcome}\n{esc(lines)}"[:4096], parse_mode="HTML", reply_markup=None
-            )
-        except TelegramError as e:
-            log.warning("could not update the send's message: %s", e)
+        await query.edit_message_text(
+            f"{item['html']}\n\n{outcome}\n{esc(lines)}"[:4096], parse_mode="HTML", reply_markup=None
+        )
         if choice != permissions.ALLOW:
             news = f"the user refused it, nothing was sent to {', '.join(names)}"
         elif failed:
@@ -953,9 +953,18 @@ class Bot:
             await query.answer("This alarm is no longer active")
             await query.edit_message_reply_markup(None)
             return
-        await query.answer()
+        cancel = InlineKeyboardMarkup(
+            [[InlineKeyboardButton("🔕 Cancel", callback_data=f"wakeup:{wake_id}:cancel")]]
+        )
         keyboard, flush = None, False
-        if choice == permissions.ALLOW and not item["at"]:
+        if item["at"] and choice != "cancel":  # pressed again: the message still had its first buttons
+            note = f"✅ Allowed: rings at {_clock(item['at'])}"
+            await query.answer(f"Already allowed: rings at {_clock(item['at'])}")
+            await query.edit_message_text(
+                f"{item['html']}\n\n<b>{note}</b>"[:4096], parse_mode="HTML", reply_markup=cancel
+            )
+            return
+        if choice == permissions.ALLOW:
             # Counted from when Claude asked: approved late, it rings at once.
             item["at"] = max(item["asked_at"] + item["minutes"] * 60, time.time())
             # Kept while it's set, even across restarts: the job it waits for may run there.
@@ -963,25 +972,22 @@ class Bot:
             label = state.title or Path(state.cwd).name
             item["container"] = sess.container if sess else container.agent_name(label, *key)
             note = f"✅ Allowed: rings at {_clock(item['at'])}"
-            keyboard = InlineKeyboardMarkup(
-                [[InlineKeyboardButton("🔕 Cancel", callback_data=f"wakeup:{wake_id}:cancel")]]
-            )
+            keyboard = cancel
         elif choice == "cancel":
             state.wakeups.remove(item)
             note = "🔕 Cancelled"
             flush = True
-        elif choice == permissions.DENY and not item["at"]:
+        elif choice == permissions.DENY:
             state.wakeups.remove(item)
             note = permissions.OUTCOME[permissions.DENY]
         else:
+            await query.answer()
             return
         self.store.put(key, state)
-        try:
-            await query.edit_message_text(
-                f"{item['html']}\n\n<b>{note}</b>"[:4096], parse_mode="HTML", reply_markup=keyboard
-            )
-        except TelegramError as e:
-            log.warning("could not update the alarm's message: %s", e)
+        await query.answer()
+        await query.edit_message_text(
+            f"{item['html']}\n\n<b>{note}</b>"[:4096], parse_mode="HTML", reply_markup=keyboard
+        )
         if flush:  # no alarm left to wait for: what waited for it goes now
             await self._flush_for_alarm(key)
         if keyboard and item.get("hibernate", True) and (sess := self.sessions.get(key)) and sess.connected:
@@ -1436,25 +1442,27 @@ class Bot:
             return
         msg_id, state.prompt = state.prompt["msg_id"], None
         self.store.put(key, state)
-        try:
-            await self.app.bot.edit_message_reply_markup(key[0], msg_id, reply_markup=None)
-        except TelegramError as e:  # deleted, too old…
-            log.debug("could not take the buttons off: %s", e)
+        await self._strip(key, msg_id)
+
+    async def _strip(self, key: Key, msg_id: int) -> None:
+        """Take the buttons off a message."""
+        await presses.edit(
+            (key[0], msg_id),
+            lambda: self.app.bot.edit_message_reply_markup(key[0], msg_id, reply_markup=None),
+            strip=True,
+        )
 
     async def _on_guard(self, key: Key, query, rest: str) -> None:
         nonce, _, action = rest.partition(":")
         state = self._state(key)
         if not state.prompt or state.prompt["nonce"] != nonce:
             await query.answer("This prompt has expired")
-            try:
-                await query.edit_message_reply_markup(None)
-            except TelegramError:
-                pass
+            await query.edit_message_reply_markup(None)
             return
-        await query.answer()
         kind = state.prompt["kind"]
         state.prompt = None
         self.store.put(key, state)
+        await query.answer()
         # The warning keeps what was picked, in place of its buttons.
         markup = query.message and query.message.reply_markup
         buttons = [b for row in markup.inline_keyboard for b in row] if markup else []
@@ -1465,10 +1473,7 @@ class Bot:
             )
         except Exception as e:
             log.debug("could not mark the choice: %s", e)
-            try:
-                await query.edit_message_reply_markup(None)
-            except TelegramError:
-                pass
+            await query.edit_message_reply_markup(None)
         try:
             await self._on_prompt(key, kind, action)
         except Exception:
@@ -2112,10 +2117,7 @@ class Bot:
         state.login_retry_at, state.login_retries = old.login_retry_at, old.login_retries
         self.store.put(key, state)
         if old.prompt:
-            try:
-                await self.app.bot.edit_message_reply_markup(key[0], old.prompt["msg_id"], reply_markup=None)
-            except TelegramError:
-                pass
+            await self._strip(key, old.prompt["msg_id"])
         msg = f"📁 Working in {self._rel(state.cwd)} (new conversation)"
         if any(s.state.cwd == state.cwd for k, s in self.sessions.items() if k != key):
             msg += "\n⚠️ Another conversation is also working in this directory."
@@ -2560,10 +2562,7 @@ class Bot:
                 text, markup = self._advanced_page(key)
             else:
                 text, markup = self._advanced_picker(key, name)
-            try:
-                await query.edit_message_text(text, parse_mode=ParseMode.HTML, reply_markup=markup)
-            except BadRequest as e:
-                log.debug("menu not edited: %s", e)
+            await query.edit_message_text(text, parse_mode=ParseMode.HTML, reply_markup=markup)
             return
         if page in ("model", "tools", "mode", "catchup"):
             if not await self._ready(key):
@@ -2580,10 +2579,7 @@ class Bot:
         elif page in MENU_COMMANDS:
             await getattr(self, f"_cmd_{MENU_COMMANDS[page]}")(update, ctx)
         text, markup = self._menu(key)
-        try:
-            await query.edit_message_text(text, parse_mode=ParseMode.HTML, reply_markup=markup)
-        except BadRequest as e:  # unchanged: Telegram refuses an edit to the same thing
-            log.debug("menu not edited: %s", e)
+        await query.edit_message_text(text, parse_mode=ParseMode.HTML, reply_markup=markup)
 
     def _advanced_shown(self, key: Key, name: str) -> str:
         """What an /advanced setting is now, as its picker labels it."""
@@ -2837,17 +2833,16 @@ class Bot:
         await self._output(key).notice(text)
 
     async def _on_button(self, update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
-        query = update.callback_query
-        if not query.from_user or query.from_user.id not in self.cfg.allowed_user_ids:
+        user, query = update.callback_query.from_user, presses.Press(update.callback_query)
+        if not user or user.id not in self.cfg.allowed_user_ids:
             await query.answer()
             return
         key = self._key(update)
         kind, _, rest = (query.data or "").partition(":")
         if kind == "perm":
             req_id, _, choice = rest.partition(":")
-            ok = await permissions.resolve(self._output(key), req_id, choice)
-            await query.answer(None if ok else "This request is no longer active")
-            if not ok:
+            await query.answer(None if permissions.is_open(req_id) else "This request is no longer active")
+            if not await permissions.resolve(self._output(key), req_id, choice):
                 await query.edit_message_reply_markup(None)
         elif kind == "agent":
             await self._on_agent_send(key, query, rest)
