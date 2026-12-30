@@ -321,7 +321,7 @@ thinking or the blocked tools also means its cache is written anew.
 When Claude needs permission (the same cases where the terminal would ask), you
 get the request with ✅ Allow / ❌ Deny / ♾️ Always buttons. "Always" saves the
 rule to the project's `.claude/settings.local.json`, like the terminal does.
-Unanswered requests are denied after 15 minutes. In plan mode, the plan arrives
+Unanswered requests are denied after 30 minutes. In plan mode, the plan arrives
 with Approve / Keep planning buttons.
 
 Photos, documents, videos and audio you send are saved to `.tg-uploads/` in the

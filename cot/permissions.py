@@ -26,7 +26,7 @@ from .render import TG_LIMIT, esc, tool_line
 
 log = logging.getLogger(__name__)
 
-TIMEOUT = 15 * 60
+TIMEOUT = 30 * 60
 DETAIL_LIMIT = 1500
 
 # Suggestions that would widen the jail (addDirectories) are never offered.
