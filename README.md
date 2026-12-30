@@ -427,6 +427,8 @@ Each ring shows how many so far, when the next one is and a 🔕 Cancel button; 
 missed while the bot was down don't all come at once. Between rings the conversation
 is as usual: your messages reach Claude, they don't wait for it.
 `/alarms` lists the alarms of a conversation, asked for or set, each with a button to cancel it.
+Claude can also list them and cancel the ones it asked for (`list_alarms`, `cancel_alarm`), not
+yours; you see a message when it does.
 
 You can set your own too, with no button to approve: `/alarm <when> [every <interval> | daily] <text>`,
 where *when* is minutes (`90`), `45m`, `2h`, `1d`, `1h30m` or a time (`09:00`, the next one), e.g.

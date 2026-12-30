@@ -370,6 +370,39 @@ def test_alarms_lists_them_with_cancel_buttons(bot):
     assert len(bot.asked[-1].inline_keyboard) == 2
 
 
+def test_claude_lists_and_cancels_its_own_alarms(bot):
+    assert bot._list_wakeups(ME) == "No alarms here."
+    ask(bot)
+    asyncio.run(bot._ask_wakeup(ME, 30, "watch <it>", 60))
+    press(bot, button(bot.asked[1]))
+    first, second = bot.store.get(ME).wakeups
+    listed = bot._list_wakeups(ME)
+    assert f"{second['id']}: rings at" in listed and "every 1 h (rung 0)" in listed
+    assert f"{first['id']}: waiting for the user's approval" in listed
+    asyncio.run(bot._cancel_wakeup(ME, second["id"]))
+    assert bot.store.get(ME).wakeups == [first]
+    assert "cancelled" in bot.posted[-1] and "watch &lt;it&gt;" in bot.posted[-1]
+    with pytest.raises(ValueError):
+        asyncio.run(bot._cancel_wakeup(ME, second["id"]))
+
+
+def test_claude_cancelling_its_alarm_lets_waiting_messages_go(bot):
+    ask(bot)
+    press(bot, button(bot.asked[0]))
+    write(bot, "never mind")
+    asyncio.run(bot._cancel_wakeup(ME, bot.store.get(ME).wakeups[0]["id"]))
+    assert [t for _, t, _, _ in bot.submitted] == ["never mind"]
+
+
+def test_claude_cant_cancel_the_users_alarms(ready):
+    alarm(ready, "30m call the dentist")
+    [wake] = ready.store.get(ME).wakeups
+    assert "set by the user" in ready._list_wakeups(ME)
+    with pytest.raises(ValueError):
+        asyncio.run(ready._cancel_wakeup(ME, wake["id"]))
+    assert ready.store.get(ME).wakeups == [wake]
+
+
 def alarm(bot, text):
     asyncio.run(bot._cmd_alarm(None, SimpleNamespace(args=text.split())))
 

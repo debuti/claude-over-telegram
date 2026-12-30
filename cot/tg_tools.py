@@ -19,6 +19,8 @@ SEND_FILE = f"mcp__{SERVER}__send_file"
 LIST_AGENTS = f"mcp__{SERVER}__list_agents"
 SEND_TO_AGENTS = f"mcp__{SERVER}__send_to_agents"
 SET_ALARM = f"mcp__{SERVER}__set_alarm"
+LIST_ALARMS = f"mcp__{SERVER}__list_alarms"
+CANCEL_ALARM = f"mcp__{SERVER}__cancel_alarm"
 SEARCH_HISTORY = f"mcp__{SERVER}__search_history"
 READ_HISTORY = f"mcp__{SERVER}__read_history"
 ALARM_MAX_MINUTES = 92 * 24 * 60  # three months
@@ -91,9 +93,15 @@ SET_ALARM_SCHEMA = {
     "required": ["minutes", "reason"],
 }
 
-# (minutes, reason, every_minutes, times, hibernate) -> what became of it.
-# Raises ValueError if the request makes no sense.
-Alarm = Callable[[int, str, int | None, int | None, bool], Awaitable[str]]
+
+@dataclass
+class Alarms:
+    """What the bot offers a conversation for its own alarms. Both raise ValueError if the request makes no sense."""
+
+    # (minutes, reason, every_minutes, times, hibernate) -> what became of it.
+    ask: Callable[[int, str, int | None, int | None, bool], Awaitable[str]]
+    overview: Callable[[], str]
+    cancel: Callable[[str], Awaitable[str]]  # (id, as overview shows it) -> what became of it
 
 
 @dataclass
@@ -113,7 +121,7 @@ def make_server(
     out: TelegramOutput,
     cwd: Path,
     agents: Agents | None = None,
-    alarm: Alarm | None = None,
+    alarms: Alarms | None = None,
     session: Callable[[], str | None] = lambda: None,
 ):
     @tool(
@@ -176,7 +184,7 @@ def make_server(
         try:
             every, times = args.get("every_minutes"), args.get("times")
             return _result(
-                await alarm(
+                await alarms.ask(
                     int(args["minutes"]),
                     str(args["reason"]),
                     int(every) if every else None,
@@ -185,6 +193,28 @@ def make_server(
                 )
             )
         except (ValueError, TypeError) as e:
+            return _result(str(e), error=True)
+
+    @tool(
+        "list_alarms",
+        "List this conversation's alarms: id, when each rings (or that it still waits for the user's "
+        "approval) and its reason.",
+        {"type": "object", "properties": {}},
+    )
+    async def list_alarms(args: dict[str, Any]) -> dict[str, Any]:
+        return _result(alarms.overview())
+
+    @tool(
+        "cancel_alarm",
+        "Cancel one of the alarms you asked for in this conversation, set or still waiting for approval, by "
+        "its id in list_alarms. It's done at once and the user is told. If a new alarm replaces it, cancel "
+        "the old one only once list_alarms shows the new one approved: the user may refuse it.",
+        {"type": "object", "properties": {"id": {"type": "string"}}, "required": ["id"]},
+    )
+    async def cancel_alarm(args: dict[str, Any]) -> dict[str, Any]:
+        try:
+            return _result(await alarms.cancel(str(args["id"])))
+        except ValueError as e:
             return _result(str(e), error=True)
 
     @tool(
@@ -214,6 +244,6 @@ def make_server(
 
     tools = [send_file, list_agents, send_to_agents] if agents else [send_file]
     tools += [search_history, read_history]
-    if alarm:
-        tools.append(set_alarm)
+    if alarms:
+        tools += [set_alarm, list_alarms, cancel_alarm]
     return create_sdk_mcp_server(SERVER, tools=tools)

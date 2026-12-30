@@ -209,7 +209,7 @@ class Session:
         self.on_limited: Callable[[list[dict], float | None, bool], Awaitable[None]] | None = None
         self.on_login_lost: Callable[[list[dict], bool], Awaitable[None]] | None = None
         self.agents: tg_tools.Agents | None = None  # the other projects' agents, to write to them
-        self.alarm: tg_tools.Alarm | None = None  # asks the user for an alarm that wakes Claude later
+        self.alarms: tg_tools.Alarms | None = None  # its alarms: ask the user for one, see them, cancel them
         self._sent: set[tuple[tuple[int, ...], str]] = set()  # what send has taken, to spot it again
         self._client: ClaudeSDKClient | None = None
         self._task: asyncio.Task | None = None
@@ -276,14 +276,15 @@ class Session:
                     self.out,
                     Path(self.state.cwd),
                     agents=self.agents,
-                    alarm=self.alarm,
+                    alarms=self.alarms,
                     session=lambda: self.state.session_id,
                 )
             },
             # send_to_agents and set_alarm are allowed here because they ask by themselves: permission
             # modes that approve on their own must not let an agent write to the others or wake unseen.
             allowed_tools=[tg_tools.SEND_FILE, tg_tools.LIST_AGENTS, tg_tools.SEND_TO_AGENTS, tg_tools.SET_ALARM,
-                           tg_tools.SEARCH_HISTORY, tg_tools.READ_HISTORY],
+                           tg_tools.LIST_ALARMS, tg_tools.CANCEL_ALARM, tg_tools.SEARCH_HISTORY,
+                           tg_tools.READ_HISTORY],
             system_prompt={"type": "preset", "preset": "claude_code", "append": self._append_prompt()},
             settings=json.dumps(CLI_SETTINGS | {"disableClaudeAiConnectors": not self._connectors}),
             cli_path=self._cli_path,

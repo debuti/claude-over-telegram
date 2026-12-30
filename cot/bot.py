@@ -603,8 +603,12 @@ class Bot:
             overview=lambda: self._list_agents(key),
             send=lambda to, text: self._send_to_agents(key, to, text),
         )
-        sess.alarm = lambda minutes, reason, every, times, hibernate: self._ask_wakeup(
-            key, minutes, reason, every, times, hibernate
+        sess.alarms = tg_tools.Alarms(
+            ask=lambda minutes, reason, every, times, hibernate: self._ask_wakeup(
+                key, minutes, reason, every, times, hibernate
+            ),
+            overview=lambda: self._list_wakeups(key),
+            cancel=lambda wake_id: self._cancel_wakeup(key, wake_id),
         )
         sess.start()
         self.sessions[key] = sess
@@ -909,6 +913,36 @@ class Bot:
             "a message wakes you when it rings; if they refuse it, nothing rings and you aren't told. "
             "End your turn now; don't check meanwhile."
         )
+
+    def _list_wakeups(self, key: Key) -> str:
+        """The alarms of a conversation, as Claude sees them."""
+        lines = []
+        for item in sorted(self._state(key).wakeups, key=lambda w: w["at"] or float("inf")):
+            when = f"rings at {_clock(item['at'])}" if item["at"] else "waiting for the user's approval"
+            repeats = f", {_repeats(item)} (rung {item['rung']})" if item.get("every") else ""
+            whose = " (set by the user: only they can cancel it)" if item.get("user") else ""
+            lines.append(f"- {item['id']}: {when}{repeats}{whose}: {item['reason'][:300]}")
+        return "\n".join(lines) or "No alarms here."
+
+    async def _cancel_wakeup(self, key: Key, wake_id: str) -> str:
+        """Claude cancels an alarm it asked for: no button, since it only takes back its own, but the user sees it."""
+        state = self._state(key)
+        item = next((w for w in state.wakeups if w["id"] == wake_id), None)
+        if item is None:
+            raise ValueError("No alarm here has that id; see list_alarms.")
+        if item.get("user"):
+            raise ValueError("The user set that alarm: only they can cancel it, with /alarms.")
+        state.wakeups.remove(item)
+        self.store.put(key, state)
+        when = f"It was to ring at {_clock(item['at'])}" if item["at"] else "It was waiting for your OK"
+        out = self._output(key)
+        await out.flush()
+        await out.send_html(
+            f"🔕 <b>Claude cancelled one of its alarms</b>\n{when}"
+            f"\n<pre>{esc(item['reason'][:300])}</pre>"
+        )
+        await self._flush_for_alarm(key)
+        return "Cancelled; the user has been told."
 
     async def _on_wakeup(self, key: Key, query, rest: str) -> None:
         """The buttons of an alarm: allow or deny it while asked, cancel it once set."""
